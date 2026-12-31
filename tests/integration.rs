@@ -464,13 +464,13 @@ fn verify_staleness_and_characterization_snapshots() {
     fs::write(&after_file, r#"{"a":1,"b":3}"#).unwrap();
     let (before_cmd, after_cmd) = if cfg!(target_os = "windows") {
         (
-            format!("type {}", before_file.display()),
-            format!("type {}", after_file.display()),
+            r"type .jujilin\snap_before.json".to_string(),
+            r"type .jujilin\snap_after.json".to_string(),
         )
     } else {
         (
-            format!("cat {}", before_file.display()),
-            format!("cat {}", after_file.display()),
+            "cat .jujilin/snap_before.json".to_string(),
+            "cat .jujilin/snap_after.json".to_string(),
         )
     };
     capture_snapshot(root, run_id, "before", "patch-dto", &before_cmd, None).unwrap();
