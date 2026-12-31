@@ -80,6 +80,10 @@ pub enum Commands {
         #[arg(long = "external-repo")]
         external_repos: Vec<String>,
 
+        /// Preferred report/brief language (auto, en, es, pt, fr, de)
+        #[arg(long)]
+        lang: Option<String>,
+
         /// Project root directory (defaults to current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
@@ -153,6 +157,10 @@ pub enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
 
+        /// Language override (auto, en, es, pt, fr, de)
+        #[arg(long)]
+        lang: Option<String>,
+
         /// Project root directory (defaults to current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
@@ -215,6 +223,14 @@ pub enum Commands {
         /// Custom output HTML path
         #[arg(long)]
         out: Option<PathBuf>,
+
+        /// Language override (auto, en, es, pt, fr, de)
+        #[arg(long)]
+        lang: Option<String>,
+
+        /// Default color theme (auto, dark, light)
+        #[arg(long)]
+        theme: Option<String>,
 
         /// Project root directory (defaults to current directory)
         #[arg(long)]
@@ -285,6 +301,14 @@ pub enum Commands {
         #[arg(long)]
         favicon: Option<PathBuf>,
 
+        /// Language override (auto, en, es, pt, fr, de)
+        #[arg(long)]
+        lang: Option<String>,
+
+        /// Default color theme (auto, dark, light)
+        #[arg(long)]
+        theme: Option<String>,
+
         /// Project root directory (defaults to current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
@@ -344,6 +368,9 @@ pub enum Commands {
         /// Output file path (prints to stdout if omitted)
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Language override (auto, en, es, pt, fr, de)
+        #[arg(long)]
+        lang: Option<String>,
         /// Project root directory (defaults to current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
@@ -364,6 +391,25 @@ pub enum Commands {
 
     /// Launch the live interactive TUI control panel (with Vim mode)
     Tui {
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+
+    /// Upgrade workspace hooks/skills/config non-destructively and/or update the jujilin binary
+    Update {
+        /// Only update workspace hooks, skill, and missing jujilin.yaml sections
+        #[arg(long)]
+        workspace_only: bool,
+        /// Only update the jujilin CLI binary from GitHub Releases
+        #[arg(long)]
+        binary_only: bool,
+        /// Check for workspace drift and newer GitHub releases without modifying anything
+        #[arg(long)]
+        check: bool,
+        /// Also overwrite AGENTS.md / CLAUDE.md when upgrading workspace
+        #[arg(long)]
+        force_docs: bool,
         /// Project root directory (defaults to current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
@@ -426,6 +472,8 @@ pub enum AuditAction {
         #[arg(long)]
         out: Option<PathBuf>,
         #[arg(long)]
+        lang: Option<String>,
+        #[arg(long)]
         dir: Option<PathBuf>,
     },
     /// Record an independent audit verdict bound to the current git diff SHA
@@ -466,6 +514,8 @@ pub enum RecordAction {
         acceptance_criteria: Vec<String>,
         #[arg(long)]
         risk: Option<String>,
+        #[arg(long)]
+        lang: Option<String>,
         #[arg(long)]
         run: Option<String>,
         #[arg(long)]
@@ -544,6 +594,14 @@ pub enum RecordAction {
         severity: String,
         #[arg(long)]
         scenario: String,
+        #[arg(long, default_value = "")]
+        context: String,
+        #[arg(long, default_value = "")]
+        example: String,
+        #[arg(long, default_value = "")]
+        expected: String,
+        #[arg(long = "ref")]
+        references: Vec<String>,
         #[arg(long)]
         mitigation: String,
         #[arg(long, default_value = "needs_human_check")]

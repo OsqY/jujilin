@@ -236,6 +236,27 @@ pub fn run_doctor(root: &Path) -> Vec<DoctorCheck> {
     // 5. Hooks
     checks.push(check_hooks(root));
 
+    // 5a. Setup version / hook drift check
+    let sync = crate::updater::check_workspace_status(root);
+    if sync.configured {
+        if sync.needs_update {
+            checks.push(DoctorCheck {
+                name: "setup_version".to_string(),
+                status: CheckStatus::Warn,
+                detail: format!(
+                    "{} — run `jujilin update --workspace-only` (or press `u` in `jujilin tui`)",
+                    sync.reasons.join("; ")
+                ),
+            });
+        } else {
+            checks.push(DoctorCheck {
+                name: "setup_version".to_string(),
+                status: CheckStatus::Ok,
+                detail: format!("hooks, skill & config match v{}", sync.current_version),
+            });
+        }
+    }
+
     // 5b. Optional configured database CLIs / env vars
     if let Some(cfg) = config.as_ref()
         && !cfg.databases.is_empty()

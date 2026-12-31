@@ -5,6 +5,7 @@ use crate::branding::ResolvedBranding;
 use crate::cli::Stage;
 use crate::db::LiveDbReport;
 use crate::diff::{DiffBundle, FileDiff, LineKind};
+use crate::i18n::{Lang, ThemeMode};
 use crate::scanner::BlastRadiusReport;
 use crate::state::{Approval, Dossier, Scope, WorkflowStep};
 use crate::verify::SnapshotDiff;
@@ -25,6 +26,8 @@ pub struct RenderContext<'a> {
     pub dossier_sha: &'a str,
     pub approval: Option<&'a Approval>,
     pub config_project_name: &'a str,
+    pub lang: Lang,
+    pub theme: ThemeMode,
 }
 
 pub fn escape_html(input: &str) -> String {
@@ -52,13 +55,14 @@ fn risk_badge_class(risk: &str) -> &'static str {
     }
 }
 
-fn edge_status_badge(status: &str) -> (&'static str, &'static str) {
-    match status {
-        "verified" => ("badge-ok", "VERIFIED"),
-        "mitigated" => ("badge-info", "MITIGATED"),
-        "out_of_scope" => ("badge-soft", "OUT OF SCOPE"),
-        _ => ("badge-warn", "NEEDS CHECK"),
-    }
+fn edge_status_badge(status: &str, lang: Lang) -> (&'static str, String) {
+    let cls = match status {
+        "verified" => "badge-ok",
+        "mitigated" => "badge-info",
+        "out_of_scope" => "badge-soft",
+        _ => "badge-warn",
+    };
+    (cls, lang.edge_status_label(status))
 }
 
 fn render_toc_item(
@@ -117,11 +121,10 @@ fn render_toc_item(
 
 pub fn render_html(ctx: &RenderContext<'_>) -> String {
     let b = ctx.branding;
+    let lang = ctx.lang;
+    let s = lang.strings();
     let short_sha = &ctx.dossier_sha[..ctx.dossier_sha.len().min(12)];
-    let stage_label = match ctx.stage {
-        Stage::PreEdit => "PRE-EDIT REVIEW",
-        Stage::Final => "FINAL VERIFICATION",
-    };
+    let stage_label = lang.stage_label(ctx.stage.as_str());
     let brand_display = b
         .company_name
         .as_deref()
@@ -155,12 +158,13 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     let approval_badge = match ctx.approval {
         Some(a) if a.dossier_sha256 == ctx.dossier_sha => {
             format!(
-                r#"<span class="badge badge-ok">APPROVED ({})</span>"#,
+                r#"<span class="badge badge-ok">{} ({})</span>"#,
+                escape_html(s.approved_by),
                 escape_html(&a.approved_by)
             )
         }
-        Some(_) => r#"<span class="badge badge-warn">STALE APPROVAL</span>"#.to_string(),
-        None => r#"<span class="badge badge-soft">PENDING SIGN-OFF</span>"#.to_string(),
+        Some(_) => format!(r#"<span class="badge badge-warn">{}</span>"#, escape_html(s.stale_approval)),
+        None => format!(r#"<span class="badge badge-soft">{}</span>"#, escape_html(s.pending_signoff)),
     };
 
     // Build nested sub-navigation lists for sidebar chapters.
@@ -170,12 +174,12 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         .steps
         .iter()
         .enumerate()
-        .map(|(i, s)| {
-            let ord = if s.order == 0 { i + 1 } else { s.order };
+        .map(|(i, st)| {
+            let ord = if st.order == 0 { i + 1 } else { st.order };
             (
                 format!("step-{i}"),
-                format!("Step {ord}: {}", s.component),
-                s.layer.clone(),
+                format!("{} {ord}: {}", s.step_word, st.component),
+                lang.category_label(&st.layer),
             )
         })
         .collect();
@@ -186,7 +190,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         .evidence
         .iter()
         .enumerate()
-        .map(|(i, e)| (format!("evidence-{i}"), e.title.clone(), e.kind.clone()))
+        .map(|(i, e)| (format!("evidence-{i}"), e.title.clone(), lang.category_label(&e.kind)))
         .collect();
 
     let mut impact_subs: Vec<(String, String, String)> = ctx
@@ -199,9 +203,9 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
                 format!("ext-{i}"),
                 imp.project.clone(),
                 if imp.checked {
-                    imp.risk.clone()
+                    lang.risk_label(&imp.risk)
                 } else {
-                    "UNCHECKED".to_string()
+                    lang.checked_label(false).to_string()
                 },
             )
         })
@@ -209,21 +213,21 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     if let Some(blast) = ctx.blast {
         impact_subs.push((
             "blast-radius".to_string(),
-            "Blast-Radius Hits".to_string(),
+            s.blast_radius_hits.to_string(),
             format!("{}", blast.total_matches),
         ));
         let struct_total = blast.sql_findings.len() + blast.contract_findings.len();
         if struct_total > 0 {
             impact_subs.push((
                 "structural-findings".to_string(),
-                "SQL & Contract Findings".to_string(),
+                s.structural_findings.to_string(),
                 format!("{struct_total}"),
             ));
         }
         if !blast.call_graph.is_empty() {
             impact_subs.push((
                 "call-graph".to_string(),
-                "Call-Graph Callers".to_string(),
+                s.call_graph_callers.to_string(),
                 format!("{}", blast.call_graph.len()),
             ));
         }
@@ -233,7 +237,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     {
         impact_subs.push((
             "live-db-objects".to_string(),
-            "Live DB Objects".to_string(),
+            s.live_db_objects.to_string(),
             format!("{}", db.objects.len()),
         ));
     }
@@ -243,7 +247,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     } else {
         vec![(
             "snapshots".to_string(),
-            "Characterization Snapshots".to_string(),
+            s.snapshots_heading.to_string(),
             format!("{}", ctx.snapshots.len()),
         )]
     };
@@ -257,7 +261,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
             (
                 format!("edge-{i}"),
                 format!("{}: {}", ec.id, ec.title),
-                ec.severity.clone(),
+                lang.risk_label(&ec.severity),
             )
         })
         .collect();
@@ -280,10 +284,18 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     let _ = writeln!(out, "<!DOCTYPE html>");
     let _ = writeln!(
         out,
-        r#"<html lang="en" data-theme="light" data-sidebar="open" data-view="book" data-diff-mode="unified">"#
+        r#"<html lang="{}" data-theme="{}" data-default-theme="{}" data-sidebar="open" data-view="book" data-diff-mode="unified" data-label-copy="{}" data-label-copied="{}">"#,
+        lang.html_lang(),
+        ctx.theme.initial_html_theme(),
+        ctx.theme.as_attr(),
+        escape_html(s.copy_btn),
+        escape_html(s.copied_btn)
     );
     let _ = writeln!(out, "<head>");
     let _ = writeln!(out, r#"<meta charset="utf-8">"#);
+    out.push_str(
+        r#"<script>(function(){try{var r=document.documentElement,s=localStorage.getItem('jujilin-theme'),d=r.getAttribute('data-default-theme')||'auto';if(s==='dark'||s==='light'){r.setAttribute('data-theme',s);}else if(d==='dark'||d==='light'){r.setAttribute('data-theme',d);}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){r.setAttribute('data-theme','dark');}}catch(_){}})();</script>"#,
+    );
     let _ = writeln!(
         out,
         r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#
@@ -330,7 +342,8 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Left collapsible vertical navigation sidebar
     let _ = writeln!(
         out,
-        r#"<aside id="sidebar" class="sidebar" aria-label="Book navigation">"#
+        r#"<aside id="sidebar" class="sidebar" aria-label="{}">"#,
+        escape_html(s.sidebar_label)
     );
     let _ = writeln!(out, r#"<div class="sidebar-header">"#);
     if let Some(logo) = &b.logo_data_uri {
@@ -350,39 +363,35 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
 
     let _ = writeln!(
         out,
-        r#"<div class="sidebar-search"><input id="toc-search" class="toc-search-input" type="search" placeholder="Filter chapters &amp; files..." aria-label="Filter chapters and files"></div>"#
+        r#"<div class="sidebar-search"><input id="toc-search" class="toc-search-input" type="search" placeholder="{}" aria-label="{}"></div>"#,
+        escape_html(s.filter_chapters),
+        escape_html(s.filter_chapters)
     );
 
     let _ = writeln!(out, r#"<nav class="sidebar-nav"><ol class="chapter-list">"#);
-    render_toc_item(&mut out, 1, "overview", "Overview & Problem", &[], false);
-    render_toc_item(&mut out, 2, "workflow", "Workflow & Data Flow", &workflow_subs, false);
-    render_toc_item(&mut out, 3, "diagnostic", "Diagnostic & Proof", &diagnostic_subs, false);
-    render_toc_item(&mut out, 4, "impact", "Cross-Project Impact", &impact_subs, false);
-    render_toc_item(&mut out, 5, "edge-cases", "Edge Cases & Invariants", &edge_subs, false);
-    render_toc_item(
-        &mut out,
-        6,
-        "diffs",
-        "Proposed Fix & Code Diffs",
-        &diff_subs,
-        false,
-    );
-    render_toc_item(&mut out, 7, "verification", "Verification Evidence", &ver_subs, false);
-    render_toc_item(&mut out, 8, "audit", "Independent Audit", &[], false);
-    render_toc_item(&mut out, 9, "signoff", "Human Sign-Off", &[], false);
+    render_toc_item(&mut out, 1, "overview", s.ch_overview, &[], false);
+    render_toc_item(&mut out, 2, "workflow", s.ch_workflow, &workflow_subs, false);
+    render_toc_item(&mut out, 3, "diagnostic", s.ch_diagnostic, &diagnostic_subs, false);
+    render_toc_item(&mut out, 4, "impact", s.ch_impact, &impact_subs, false);
+    render_toc_item(&mut out, 5, "edge-cases", s.ch_edge_cases, &edge_subs, false);
+    render_toc_item(&mut out, 6, "diffs", s.ch_diffs, &diff_subs, false);
+    render_toc_item(&mut out, 7, "verification", s.ch_verification, &ver_subs, false);
+    render_toc_item(&mut out, 8, "audit", s.ch_audit, &[], false);
+    render_toc_item(&mut out, 9, "signoff", s.ch_signoff, &[], false);
     let _ = writeln!(out, "</ol></nav>");
 
     let _ = writeln!(
         out,
         r#"<div class="sidebar-footer">
   <div class="swatch-row"><span class="swatch" style="background:{};" title="Primary {}"></span><span class="swatch" style="background:{};" title="Accent {}"></span><span class="muted">{}</span></div>
-  <div class="muted" style="font-size:0.72rem;margin-top:4px;">Keys: <code>[</code> sidebar · <code>←/→</code> chapter</div>
+  <div class="muted" style="font-size:0.72rem;margin-top:4px;">{}</div>
 </div>"#,
         escape_html(&b.primary),
         escape_html(&b.primary),
         escape_html(&b.accent),
         escape_html(&b.accent),
-        escape_html(&b.source)
+        escape_html(&b.source),
+        escape_html(s.keys_hint)
     );
     let _ = writeln!(out, "</aside>");
 
@@ -397,7 +406,8 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     let _ = writeln!(out, r#"<div class="topbar-left">"#);
     let _ = writeln!(
         out,
-        r#"<button id="sidebar-toggle" class="btn icon-btn" type="button" aria-controls="sidebar" aria-expanded="true" title="Toggle sidebar ([)">☰</button>"#
+        r#"<button id="sidebar-toggle" class="btn icon-btn" type="button" aria-controls="sidebar" aria-expanded="true" title="{}">☰</button>"#,
+        escape_html(s.toggle_sidebar)
     );
     let _ = writeln!(
         out,
@@ -407,25 +417,34 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     );
     let _ = writeln!(out, "</div>");
     let _ = writeln!(out, r#"<div class="topbar-meta">"#);
-    let _ = writeln!(out, r#"<span class="badge badge-primary">{stage_label}</span>"#);
+    let _ = writeln!(out, r#"<span class="badge badge-primary">{}</span>"#, escape_html(&stage_label));
     let _ = writeln!(
         out,
-        r#"<span class="badge {}">RISK: {}</span>"#,
+        r#"<span class="badge {}">{}: {}</span>"#,
         risk_badge_class(&ctx.dossier.risk_level),
-        escape_html(&ctx.dossier.risk_level)
+        escape_html(s.th_risk),
+        escape_html(&lang.risk_label(&ctx.dossier.risk_level))
     );
     let _ = writeln!(out, "{approval_badge}");
     let _ = writeln!(
         out,
-        r#"<button id="view-toggle" class="btn" type="button">All Chapters</button>"#
+        r#"<button id="view-toggle" class="btn" type="button" data-label-all="{}" data-label-book="{}">{}</button>"#,
+        escape_html(s.all_chapters),
+        escape_html(s.book_view),
+        escape_html(s.all_chapters)
     );
     let _ = writeln!(
         out,
-        r#"<button id="print-btn" class="btn" type="button" title="Print or save as PDF">PDF / Print</button>"#
+        r#"<button id="print-btn" class="btn" type="button" title="{}">{}</button>"#,
+        escape_html(s.pdf_print),
+        escape_html(s.pdf_print)
     );
     let _ = writeln!(
         out,
-        r#"<button id="theme-toggle" class="btn" type="button">Dark Mode</button>"#
+        r#"<button id="theme-toggle" class="btn" type="button" data-label-dark="{}" data-label-light="{}">{}</button>"#,
+        escape_html(s.dark_mode),
+        escape_html(s.light_mode),
+        escape_html(s.dark_mode)
     );
     let _ = writeln!(out, "</div></div></header>");
 
@@ -434,75 +453,89 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Chapter 1: Overview & Problem (includes KPI strip)
     let _ = writeln!(
         out,
-        r#"<section id="overview" class="chapter card active" data-chapter="overview" data-chapter-title="1. Overview &amp; Problem"><h2><span><span class="section-num">1</span>Overview &amp; Problem</span></h2>"#
+        r#"<section id="overview" class="chapter card active" data-chapter="overview" data-chapter-title="1. {}"><h2><span><span class="section-num">1</span>{}</span></h2>"#,
+        escape_html(s.ch_overview),
+        escape_html(s.ch_overview)
     );
     let _ = writeln!(out, r#"<div class="kpi-grid">"#);
     let _ = writeln!(
         out,
-        r#"<div class="kpi-card"><div class="kpi-label">Risk Level</div><div class="kpi-value">{}</div><div class="kpi-sub">Stage: {}</div></div>"#,
-        escape_html(&ctx.dossier.risk_level),
-        escape_html(ctx.stage.as_str())
+        r#"<div class="kpi-card"><div class="kpi-label">{}</div><div class="kpi-value">{}</div><div class="kpi-sub">{} {}</div></div>"#,
+        escape_html(s.kpi_risk),
+        escape_html(&lang.risk_label(&ctx.dossier.risk_level)),
+        escape_html(s.kpi_stage_prefix),
+        escape_html(&stage_label)
     );
     let _ = writeln!(
         out,
-        r#"<div class="kpi-card"><div class="kpi-label">External Projects</div><div class="kpi-value">{ext_checked} / {ext_total}</div><div class="kpi-sub">Checked in scope</div></div>"#
+        r#"<div class="kpi-card"><div class="kpi-label">{}</div><div class="kpi-value">{ext_checked} / {ext_total}</div><div class="kpi-sub">{}</div></div>"#,
+        escape_html(s.kpi_external),
+        escape_html(s.kpi_external_sub)
     );
-    let _ = writeln!(
-        out,
-        r#"<div class="kpi-card"><div class="kpi-label">Edge Cases</div><div class="kpi-value">{}</div><div class="kpi-sub">{} need check</div></div>"#,
-        ctx.dossier.edge_cases.len(),
-        ctx.dossier
-            .edge_cases
-            .iter()
-            .filter(|e| e.status == "needs_human_check")
-            .count()
-    );
-    let _ = writeln!(
-        out,
-        r#"<div class="kpi-card"><div class="kpi-label">Diff Footprint</div><div class="kpi-value">{} files</div><div class="kpi-sub">+{} / -{} lines</div></div>"#,
-        ctx.diffs.files.len(),
-        ctx.diffs.total_additions,
-        ctx.diffs.total_deletions
-    );
-    let _ = writeln!(
-        out,
-        r#"<div class="kpi-card"><div class="kpi-label">Verification</div><div class="kpi-value">{ver_passed} / {ver_total}</div><div class="kpi-sub">Passing checks</div></div>"#
-    );
-    let (audit_val, audit_sub) = match ctx.audit {
-        Some(a) => (
-            escape_html(&a.verdict),
-            format!("{} ({})", escape_html(&a.reviewer), escape_html(&a.mode)),
-        ),
-        None => ("PENDING".to_string(), "Not audited yet".to_string()),
-    };
-    let _ = writeln!(
-        out,
-        r#"<div class="kpi-card"><div class="kpi-label">Audit Verdict</div><div class="kpi-value">{audit_val}</div><div class="kpi-sub">{audit_sub}</div></div>"#
-    );
-    let _ = writeln!(out, "</div>");
-
-    // Blocker / readiness summary banner.
-    let unchecked_ext = ctx
-        .dossier
-        .external_impacts
-        .iter()
-        .filter(|e| !e.checked)
-        .count();
     let needs_check_ec = ctx
         .dossier
         .edge_cases
         .iter()
         .filter(|e| e.status == "needs_human_check")
         .count();
+    let _ = writeln!(
+        out,
+        r#"<div class="kpi-card"><div class="kpi-label">{}</div><div class="kpi-value">{}</div><div class="kpi-sub">{needs_check_ec} {}</div></div>"#,
+        escape_html(s.kpi_edge_cases),
+        ctx.dossier.edge_cases.len(),
+        escape_html(s.kpi_need_check)
+    );
+    let _ = writeln!(
+        out,
+        r#"<div class="kpi-card"><div class="kpi-label">{}</div><div class="kpi-value">{} {}</div><div class="kpi-sub">+{} / -{} {}</div></div>"#,
+        escape_html(s.kpi_diff_footprint),
+        ctx.diffs.files.len(),
+        escape_html(s.kpi_files),
+        ctx.diffs.total_additions,
+        ctx.diffs.total_deletions,
+        escape_html(s.kpi_lines)
+    );
+    let _ = writeln!(
+        out,
+        r#"<div class="kpi-card"><div class="kpi-label">{}</div><div class="kpi-value">{ver_passed} / {ver_total}</div><div class="kpi-sub">{}</div></div>"#,
+        escape_html(s.kpi_verification),
+        escape_html(s.kpi_passing_checks)
+    );
+    let (audit_val, audit_sub) = match ctx.audit {
+        Some(a) => (
+            escape_html(&lang.verdict_label(&a.verdict)),
+            format!("{} ({})", escape_html(&a.reviewer), escape_html(&lang.audit_mode_label(&a.mode))),
+        ),
+        None => (escape_html(s.pending_label), escape_html(s.kpi_not_audited)),
+    };
+    let _ = writeln!(
+        out,
+        r#"<div class="kpi-card"><div class="kpi-label">{}</div><div class="kpi-value">{audit_val}</div><div class="kpi-sub">{audit_sub}</div></div>"#,
+        escape_html(s.kpi_audit_verdict)
+    );
+    let _ = writeln!(out, "</div>");
+
+    // Blocker / readiness summary banner (human-readable labels only — no raw snake_case).
+    let unchecked_ext = ctx
+        .dossier
+        .external_impacts
+        .iter()
+        .filter(|e| !e.checked)
+        .count();
     if unchecked_ext > 0 || needs_check_ec > 0 {
         let _ = writeln!(
             out,
-            r#"<div class="status-banner status-banner-warn"><strong>Attention before sign-off:</strong> {unchecked_ext} unchecked external repo(s) · {needs_check_ec} edge case(s) marked <code>needs_human_check</code>.</div>"#
+            r#"<div class="status-banner status-banner-warn"><strong>{}</strong> {unchecked_ext} {} · {needs_check_ec} {}.</div>"#,
+            escape_html(s.banner_warn_prefix),
+            escape_html(s.banner_unchecked_ext),
+            escape_html(s.banner_edge_need_review)
         );
     } else {
         let _ = writeln!(
             out,
-            r#"<div class="status-banner status-banner-ok"><strong>Ready for review:</strong> all {ext_total} external repo(s) checked and no unresolved <code>needs_human_check</code> blockers.</div>"#
+            r#"<div class="status-banner status-banner-ok"><strong>{}</strong> {ext_total} {}</div>"#,
+            escape_html(s.banner_ok_prefix),
+            escape_html(s.banner_ok_body)
         );
     }
 
@@ -520,7 +553,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         escape_html(&ctx.dossier.problem.description).replace('\n', "<br>")
     );
     if !ctx.dossier.problem.acceptance_criteria.is_empty() {
-        let _ = writeln!(out, "<h3>Acceptance Criteria</h3><ul>");
+        let _ = writeln!(out, "<h3>{}</h3><ul>", escape_html(s.acceptance_criteria));
         for ac in &ctx.dossier.problem.acceptance_criteria {
             let _ = writeln!(out, "<li>{}</li>", escape_html(ac));
         }
@@ -531,7 +564,10 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Chapter 2: Workflow & Data Flow
     let _ = writeln!(
         out,
-        r#"<section id="workflow" class="chapter card" data-chapter="workflow" data-chapter-title="2. Workflow &amp; Data Flow"><h2><span><span class="section-num">2</span>Workflow &amp; Data Flow</span><span class="badge badge-soft">Entry: {}</span></h2>"#,
+        r#"<section id="workflow" class="chapter card" data-chapter="workflow" data-chapter-title="2. {}"><h2><span><span class="section-num">2</span>{}</span><span class="badge badge-soft">{} {}</span></h2>"#,
+        escape_html(s.ch_workflow),
+        escape_html(s.ch_workflow),
+        escape_html(s.entry_prefix),
         escape_html(&ctx.dossier.workflow_map.entry_point)
     );
     if !ctx.dossier.workflow_map.steps.is_empty() {
@@ -544,8 +580,9 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         let _ = writeln!(out, r#"<div id="step-{i}" class="flow-step">"#);
         let _ = writeln!(
             out,
-            r#"<div class="flow-step-head"><div><span class="badge badge-accent">Step {ord} · {}</span> <strong>{}</strong></div><code class="muted">{}</code></div>"#,
-            escape_html(&step.layer),
+            r#"<div class="flow-step-head"><div><span class="badge badge-accent">{} {ord} · {}</span> <strong>{}</strong></div><code class="muted">{}</code></div>"#,
+            escape_html(s.step_word),
+            escape_html(&lang.category_label(&step.layer)),
             escape_html(&step.component),
             escape_html(&step.location)
         );
@@ -553,21 +590,24 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         if !step.inputs.trim().is_empty() {
             let _ = writeln!(
                 out,
-                "<div><strong>Inputs:</strong> {}</div>",
+                "<div><strong>{}</strong> {}</div>",
+                escape_html(s.inputs),
                 escape_html(&step.inputs)
             );
         }
         if !step.defaults_and_transforms.trim().is_empty() {
             let _ = writeln!(
                 out,
-                "<div><strong>Defaults / Transforms:</strong> {}</div>",
+                "<div><strong>{}</strong> {}</div>",
+                escape_html(s.defaults_transforms),
                 escape_html(&step.defaults_and_transforms)
             );
         }
         if !step.outputs_and_side_effects.trim().is_empty() {
             let _ = writeln!(
                 out,
-                "<div><strong>Outputs / Side Effects:</strong> {}</div>",
+                "<div><strong>{}</strong> {}</div>",
+                escape_html(s.outputs_side_effects),
                 escape_html(&step.outputs_and_side_effects)
             );
         }
@@ -577,7 +617,8 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     if !ctx.dossier.workflow_map.mermaid.trim().is_empty() {
         let _ = writeln!(
             out,
-            r#"<details style="margin-top:12px;"><summary class="muted" style="cursor:pointer;font-size:0.84rem;font-weight:600;">Mermaid flow source</summary><pre class="code-block">{}</pre></details>"#,
+            r#"<details style="margin-top:12px;"><summary class="muted" style="cursor:pointer;font-size:0.84rem;font-weight:600;">{}</summary><pre class="code-block">{}</pre></details>"#,
+            escape_html(s.mermaid_source),
             escape_html(&ctx.dossier.workflow_map.mermaid)
         );
     }
@@ -586,16 +627,20 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Chapter 3: Diagnostic & Proof
     let _ = writeln!(
         out,
-        r#"<section id="diagnostic" class="chapter card" data-chapter="diagnostic" data-chapter-title="3. Diagnostic &amp; Proof"><h2><span><span class="section-num">3</span>Diagnostic &amp; Current-Behavior Proof</span></h2>"#
+        r#"<section id="diagnostic" class="chapter card" data-chapter="diagnostic" data-chapter-title="3. {}"><h2><span><span class="section-num">3</span>{}</span></h2>"#,
+        escape_html(s.ch_diagnostic),
+        escape_html(s.ch_diagnostic_full)
     );
     let _ = writeln!(
         out,
-        "<p><strong>Root Cause:</strong> {}</p>",
+        "<p><strong>{}</strong> {}</p>",
+        escape_html(s.root_cause),
         escape_html(&ctx.dossier.diagnostic.root_cause).replace('\n', "<br>")
     );
     let _ = writeln!(
         out,
-        "<p><strong>Current Behavior Proof:</strong> {}</p>",
+        "<p><strong>{}</strong> {}</p>",
+        escape_html(s.current_behavior_proof),
         escape_html(&ctx.dossier.diagnostic.current_behavior_proof).replace('\n', "<br>")
     );
     for (i, ev) in ctx.dossier.diagnostic.evidence.iter().enumerate() {
@@ -603,7 +648,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
             out,
             r#"<div id="evidence-{i}" class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><strong>{}</strong><span class="muted mono" style="font-size:0.8rem;">{} {}</span></div><pre class="code-block">{}</pre></div>"#,
             escape_html(&ev.title),
-            escape_html(&ev.kind),
+            escape_html(&lang.category_label(&ev.kind)),
             escape_html(&ev.location),
             escape_html(&ev.content)
         );
@@ -613,7 +658,9 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Chapter 4: Cross-Project Impact Matrix + Blast Radius
     let _ = writeln!(
         out,
-        r#"<section id="impact" class="chapter card" data-chapter="impact" data-chapter-title="4. Cross-Project Impact"><h2><span><span class="section-num">4</span>Cross-Project Impact Matrix</span><span class="badge badge-soft">{ext_checked} / {ext_total} external checked</span></h2>"#
+        r#"<section id="impact" class="chapter card" data-chapter="impact" data-chapter-title="4. {}"><h2><span><span class="section-num">4</span>{}</span><span class="badge badge-soft">{ext_checked} / {ext_total}</span></h2>"#,
+        escape_html(s.ch_impact),
+        escape_html(s.ch_impact_full)
     );
     let db_count = ctx.live_db.map_or(0, |d| d.objects.len());
     if !ctx.dossier.external_impacts.is_empty() || db_count > 0 {
@@ -621,28 +668,37 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
             &ctx.scope.project_name,
             &ctx.dossier.external_impacts,
             db_count,
+            lang,
         );
         let _ = writeln!(out, r#"<div class="workflow-svg-wrap">{svg}</div>"#);
     }
     let _ = writeln!(
         out,
-        r#"<div class="filter-bar"><input id="impact-filter" class="filter-input" type="search" placeholder="Filter projects, couplings, or file paths..."></div>"#
+        r#"<div class="filter-bar"><input id="impact-filter" class="filter-input" type="search" placeholder="{}"></div>"#,
+        escape_html(s.filter_impacts)
     );
     let _ = writeln!(
         out,
-        r#"<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Coupling</th><th>Risk</th><th>Analysis &amp; References</th><th>Action</th></tr></thead><tbody>"#
+        r#"<div class="table-wrap"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+        escape_html(s.th_project),
+        escape_html(s.th_status),
+        escape_html(s.th_coupling),
+        escape_html(s.th_risk),
+        escape_html(s.th_analysis_refs),
+        escape_html(s.th_action)
     );
     if ctx.dossier.external_impacts.is_empty() && ctx.scope.external_projects.is_empty() {
         let _ = writeln!(
             out,
-            r#"<tr data-impact-row><td colspan="6" class="muted">No external projects registered in scope.json.</td></tr>"#
+            r#"<tr data-impact-row><td colspan="6" class="muted">{}</td></tr>"#,
+            escape_html(s.no_external_projects)
         );
     } else {
         for (i, imp) in ctx.dossier.external_impacts.iter().enumerate() {
             let status_badge = if imp.checked {
-                r#"<span class="badge badge-ok">CHECKED</span>"#
+                format!(r#"<span class="badge badge-ok">{}</span>"#, escape_html(lang.checked_label(true)))
             } else {
-                r#"<span class="badge badge-bad">UNCHECKED</span>"#
+                format!(r#"<span class="badge badge-bad">{}</span>"#, escape_html(lang.checked_label(false)))
             };
             let refs = if imp.references.is_empty() {
                 String::new()
@@ -658,7 +714,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
                 escape_html(&imp.project),
                 escape_html(&imp.coupling),
                 risk_badge_class(&imp.risk),
-                escape_html(&imp.risk),
+                escape_html(&lang.risk_label(&imp.risk)),
                 escape_html(&imp.analysis),
                 escape_html(&imp.action_required)
             );
@@ -669,14 +725,17 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     if let Some(blast) = ctx.blast {
         let _ = writeln!(
             out,
-            r#"<details id="blast-radius" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Deterministic Blast-Radius Hits ({} match(es) across {} repo(s){})</summary>"#,
-            blast.total_matches,
-            blast.repos_scanned,
-            if blast.truncated { ", truncated" } else { "" }
+            r#"<details id="blast-radius" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">{} ({})</summary>"#,
+            escape_html(s.blast_radius_hits),
+            blast.total_matches
         );
         let _ = writeln!(
             out,
-            r#"<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>Repo</th><th>File:Line</th><th>Symbol</th><th>Snippet</th></tr></thead><tbody>"#
+            r#"<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+            escape_html(s.th_repo),
+            escape_html(s.th_file_line),
+            escape_html(s.th_symbol),
+            escape_html(s.th_snippet)
         );
         for m in blast.matches.iter().take(120) {
             let _ = writeln!(
@@ -695,11 +754,17 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         if struct_total > 0 {
             let _ = writeln!(
                 out,
-                r#"<details id="structural-findings" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Structural Findings: SQL &amp; API/Event Contracts ({struct_total})</summary>"#
+                r#"<details id="structural-findings" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">{} ({struct_total})</summary>"#,
+                escape_html(s.structural_findings)
             );
             let _ = writeln!(
                 out,
-                r#"<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>Kind</th><th>Repo</th><th>File:Line</th><th>Entity / Symbol</th><th>Snippet</th></tr></thead><tbody>"#
+                r#"<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+                escape_html(s.th_kind),
+                escape_html(s.th_repo),
+                escape_html(s.th_file_line),
+                escape_html(s.th_entity_symbol),
+                escape_html(s.th_snippet)
             );
             for f in blast.sql_findings.iter().take(100) {
                 let badge_cls = match f.kind.as_str() {
@@ -711,7 +776,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
                 let _ = writeln!(
                     out,
                     r#"<tr data-impact-row><td><span class="badge {badge_cls}">{}</span></td><td><span class="badge badge-soft">{}</span></td><td class="mono" style="font-size:0.8rem;">{}:{}</td><td class="mono" style="font-size:0.8rem;">{}</td><td class="mono" style="font-size:0.78rem;">{}</td></tr>"#,
-                    escape_html(&f.kind.to_ascii_uppercase()),
+                    escape_html(&lang.finding_kind_label(&f.kind)),
                     escape_html(&f.repo),
                     escape_html(&f.path),
                     f.line,
@@ -723,7 +788,7 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
                 let _ = writeln!(
                     out,
                     r#"<tr data-impact-row><td><span class="badge badge-accent">{}</span></td><td><span class="badge badge-soft">{}</span></td><td class="mono" style="font-size:0.8rem;">{}:{}</td><td class="mono" style="font-size:0.8rem;">{}</td><td class="mono" style="font-size:0.78rem;">{}</td></tr>"#,
-                    escape_html(&f.kind.to_ascii_uppercase()),
+                    escape_html(&lang.finding_kind_label(&f.kind)),
                     escape_html(&f.repo),
                     escape_html(&f.path),
                     f.line,
@@ -737,18 +802,25 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         if !blast.call_graph.is_empty() {
             let _ = writeln!(
                 out,
-                r#"<details id="call-graph" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Call-Graph Callers (1-Hop &amp; 2-Hop) ({})</summary>"#,
+                r#"<details id="call-graph" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">{} ({})</summary>"#,
+                escape_html(s.call_graph_callers),
                 blast.call_graph.len()
             );
             let _ = writeln!(
                 out,
-                r#"<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>Hop</th><th>Caller</th><th>Callee</th><th>Repo</th><th>File:Line</th></tr></thead><tbody>"#
+                r#"<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+                escape_html(s.th_hop),
+                escape_html(s.th_caller),
+                escape_html(s.th_callee),
+                escape_html(s.th_repo),
+                escape_html(s.th_file_line)
             );
             for e in blast.call_graph.iter().take(120) {
                 let hop_cls = if e.hop == 1 { "badge-info" } else { "badge-soft" };
                 let _ = writeln!(
                     out,
-                    r#"<tr data-impact-row><td><span class="badge {hop_cls}">HOP {}</span></td><td class="mono" style="font-size:0.8rem;">{}</td><td class="mono" style="font-size:0.8rem;">{}</td><td><span class="badge badge-soft">{}</span></td><td class="mono" style="font-size:0.8rem;">{}:{}</td></tr>"#,
+                    r#"<tr data-impact-row><td><span class="badge {hop_cls}">{} {}</span></td><td class="mono" style="font-size:0.8rem;">{}</td><td class="mono" style="font-size:0.8rem;">{}</td><td><span class="badge badge-soft">{}</span></td><td class="mono" style="font-size:0.8rem;">{}:{}</td></tr>"#,
+                    escape_html(s.th_hop),
                     e.hop,
                     escape_html(&e.caller_symbol),
                     escape_html(&e.callee_symbol),
@@ -766,7 +838,8 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     {
         let _ = writeln!(
             out,
-            r#"<details id="live-db-objects" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Live Database Objects: Stored Procedures, Triggers, Views &amp; FKs ({})</summary>"#,
+            r#"<details id="live-db-objects" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">{} ({})</summary>"#,
+            escape_html(s.live_db_objects),
             db.objects.len()
         );
         for obj in db.objects.iter().take(100) {
@@ -778,12 +851,12 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
             let parent = if obj.parent_table.is_empty() {
                 String::new()
             } else {
-                format!(" on <code>{}</code>", escape_html(&obj.parent_table))
+                format!(" → <code>{}</code>", escape_html(&obj.parent_table))
             };
             let _ = writeln!(
                 out,
                 r#"<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><span><span class="badge {kind_cls}">{}</span> <strong>{}.{}</strong>{parent}</span><span class="badge badge-soft">{} ({})</span></div>"#,
-                escape_html(&obj.kind.to_ascii_uppercase()),
+                escape_html(&lang.finding_kind_label(&obj.kind)),
                 escape_html(&obj.schema),
                 escape_html(&obj.name),
                 escape_html(&obj.database),
@@ -805,46 +878,105 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Chapter 5: Edge Cases
     let _ = writeln!(
         out,
-        r#"<section id="edge-cases" class="chapter card" data-chapter="edge-cases" data-chapter-title="5. Edge Cases &amp; Invariants"><h2><span><span class="section-num">5</span>Detected Edge Cases &amp; Invariants</span></h2>"#
+        r#"<section id="edge-cases" class="chapter card" data-chapter="edge-cases" data-chapter-title="5. {}"><h2><span><span class="section-num">5</span>{}</span></h2>"#,
+        escape_html(s.ch_edge_cases),
+        escape_html(s.ch_edge_cases_full)
     );
     let _ = writeln!(
         out,
         r#"<div class="filter-bar">
-  <button type="button" class="pill-btn active" data-edge-filter="all">All</button>
-  <button type="button" class="pill-btn" data-edge-filter="needs_human_check">Needs Check</button>
-  <button type="button" class="pill-btn" data-edge-filter="mitigated">Mitigated</button>
-  <button type="button" class="pill-btn" data-edge-filter="verified">Verified</button>
-  <button type="button" class="pill-btn" data-edge-filter="out_of_scope">Out of Scope</button>
-</div><div class="edge-grid">"#
+  <button type="button" class="pill-btn active" data-edge-filter="all">{}</button>
+  <button type="button" class="pill-btn" data-edge-filter="needs_human_check">{}</button>
+  <button type="button" class="pill-btn" data-edge-filter="mitigated">{}</button>
+  <button type="button" class="pill-btn" data-edge-filter="verified">{}</button>
+  <button type="button" class="pill-btn" data-edge-filter="out_of_scope">{}</button>
+</div><div class="edge-grid">"#,
+        escape_html(s.filter_all),
+        escape_html(s.filter_needs_check),
+        escape_html(s.filter_mitigated),
+        escape_html(s.filter_verified),
+        escape_html(s.filter_out_of_scope)
     );
     for (i, ec) in ctx.dossier.edge_cases.iter().enumerate() {
-        let (cls, lbl) = edge_status_badge(&ec.status);
+        let (cls, lbl) = edge_status_badge(&ec.status, lang);
         let _ = writeln!(
             out,
             r#"<div id="edge-{i}" class="edge-card" data-edge-card data-edge-status="{}">
   <div class="edge-card-head">
     <strong>{} — {}</strong>
-    <span class="badge {cls}">{lbl}</span>
+    <span class="badge {cls}">{}</span>
   </div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;">
     <span class="badge badge-soft">{}</span>
     <span class="badge {}">{}</span>
   </div>
-  <div style="font-size:0.88rem;"><strong>Scenario:</strong> {}</div>
-  <div style="font-size:0.88rem;"><strong>Mitigation:</strong> {}</div>"#,
+  <div style="font-size:0.88rem;"><strong>{}</strong> {}</div>
+  <div style="font-size:0.88rem;"><strong>{}</strong> {}</div>"#,
             escape_html(&ec.status),
             escape_html(&ec.id),
             escape_html(&ec.title),
-            escape_html(&ec.category),
+            escape_html(&lbl),
+            escape_html(&lang.category_label(&ec.category)),
             risk_badge_class(&ec.severity),
-            escape_html(&ec.severity),
+            escape_html(&lang.risk_label(&ec.severity)),
+            escape_html(s.scenario),
             escape_html(&ec.scenario),
+            escape_html(s.mitigation),
             escape_html(&ec.mitigation)
         );
+        if !ec.context.trim().is_empty() {
+            let _ = writeln!(
+                out,
+                r#"<div style="font-size:0.86rem;"><strong>{}</strong> {}</div>"#,
+                escape_html(s.edge_context),
+                escape_html(&ec.context).replace('\n', "<br>")
+            );
+        }
+        if !ec.example.trim().is_empty() {
+            if ec.example.contains('\n') {
+                let _ = writeln!(
+                    out,
+                    r#"<div style="font-size:0.84rem;"><strong>{}</strong><pre class="code-block" style="margin:6px 0 0;">{}</pre></div>"#,
+                    escape_html(s.edge_example),
+                    escape_html(&ec.example)
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    r#"<div style="font-size:0.86rem;"><strong>{}</strong> <code>{}</code></div>"#,
+                    escape_html(s.edge_example),
+                    escape_html(&ec.example)
+                );
+            }
+        }
+        if !ec.expected_behavior.trim().is_empty() {
+            let _ = writeln!(
+                out,
+                r#"<div style="font-size:0.86rem;"><strong>{}</strong> {}</div>"#,
+                escape_html(s.edge_expected),
+                escape_html(&ec.expected_behavior)
+            );
+        }
+        if !ec.references.is_empty() {
+            let _ = write!(
+                out,
+                r#"<div style="font-size:0.82rem;"><strong>{}</strong> "#,
+                escape_html(s.edge_refs)
+            );
+            for r in &ec.references {
+                let _ = write!(
+                    out,
+                    r#"<code class="badge badge-soft" style="text-transform:none;margin-right:4px;">{}</code>"#,
+                    escape_html(r)
+                );
+            }
+            let _ = writeln!(out, "</div>");
+        }
         if !ec.resolution_note.trim().is_empty() {
             let _ = writeln!(
                 out,
-                r#"<div style="font-size:0.84rem;" class="muted"><strong>Resolution:</strong> {}</div>"#,
+                r#"<div style="font-size:0.84rem;" class="muted"><strong>{}</strong> {}</div>"#,
+                escape_html(s.resolution),
                 escape_html(&ec.resolution_note)
             );
         }
@@ -855,23 +987,28 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Chapter 6: Code Diffs
     let _ = writeln!(
         out,
-        r#"<section id="diffs" class="chapter card" data-chapter="diffs" data-chapter-title="6. Proposed Fix &amp; Code Diffs"><h2><span><span class="section-num">6</span>Proposed Fix &amp; Code Diffs</span><span class="badge badge-soft">+{} / -{}</span></h2>"#,
-        ctx.diffs.total_additions, ctx.diffs.total_deletions
+        r#"<section id="diffs" class="chapter card" data-chapter="diffs" data-chapter-title="6. {}"><h2><span><span class="section-num">6</span>{}</span><span class="badge badge-soft">+{} / -{}</span></h2>"#,
+        escape_html(s.ch_diffs),
+        escape_html(s.ch_diffs),
+        ctx.diffs.total_additions,
+        ctx.diffs.total_deletions
     );
     let _ = writeln!(
         out,
-        "<p><strong>Strategy:</strong> {}</p>",
+        "<p><strong>{}</strong> {}</p>",
+        escape_html(s.strategy),
         escape_html(&ctx.dossier.proposed_fix.strategy).replace('\n', "<br>")
     );
     if !ctx.dossier.proposed_fix.rollback_plan.trim().is_empty() {
         let _ = writeln!(
             out,
-            "<p><strong>Rollback Plan:</strong> {}</p>",
+            "<p><strong>{}</strong> {}</p>",
+            escape_html(s.rollback_plan),
             escape_html(&ctx.dossier.proposed_fix.rollback_plan)
         );
     }
     if !ctx.dossier.proposed_fix.files_to_modify.is_empty() {
-        let _ = writeln!(out, "<p><strong>Planned Files:</strong> ");
+        let _ = writeln!(out, "<p><strong>{}</strong> ", escape_html(s.planned_files));
         for f in &ctx.dossier.proposed_fix.files_to_modify {
             let _ = write!(
                 out,
@@ -885,7 +1022,13 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     if !ctx.diffs.files.is_empty() {
         let _ = writeln!(
             out,
-            r#"<div class="filter-bar"><input id="diff-filter" class="filter-input" type="search" placeholder="Filter diff files..."><button id="diff-mode-toggle" class="btn" type="button">Split View</button><button id="diff-expand-all" class="btn" type="button">Expand All</button><button id="diff-collapse-all" class="btn" type="button">Collapse All</button></div>"#
+            r#"<div class="filter-bar"><input id="diff-filter" class="filter-input" type="search" placeholder="{}"><button id="diff-mode-toggle" class="btn" type="button" data-label-split="{}" data-label-unified="{}">{}</button><button id="diff-expand-all" class="btn" type="button">{}</button><button id="diff-collapse-all" class="btn" type="button">{}</button></div>"#,
+            escape_html(s.filter_diff_files),
+            escape_html(s.split_view),
+            escape_html(s.unified_view),
+            escape_html(s.split_view),
+            escape_html(s.expand_all),
+            escape_html(s.collapse_all)
         );
         for (i, fd) in ctx.diffs.files.iter().enumerate() {
             render_file_diff(&mut out, i, fd);
@@ -893,13 +1036,15 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     } else if !ctx.dossier.proposed_fix.proposed_patch.trim().is_empty() {
         let _ = writeln!(
             out,
-            r#"<p class="muted" style="font-size:0.85rem;">No working-tree git diff yet. Showing proposed patch preview:</p><pre class="code-block">{}</pre>"#,
+            r#"<p class="muted" style="font-size:0.85rem;">{}</p><pre class="code-block">{}</pre>"#,
+            escape_html(s.proposed_patch_preview),
             escape_html(&ctx.dossier.proposed_fix.proposed_patch)
         );
     } else {
         let _ = writeln!(
             out,
-            r#"<p class="muted">No code diffs captured yet for this run.</p>"#
+            r#"<p class="muted">{}</p>"#,
+            escape_html(s.no_diffs_yet)
         );
     }
     let _ = writeln!(out, "</section>");
@@ -907,21 +1052,24 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Chapter 7: Verification Evidence
     let _ = writeln!(
         out,
-        r#"<section id="verification" class="chapter card" data-chapter="verification" data-chapter-title="7. Verification Evidence"><h2><span><span class="section-num">7</span>Verification Evidence</span></h2>"#
+        r#"<section id="verification" class="chapter card" data-chapter="verification" data-chapter-title="7. {}"><h2><span><span class="section-num">7</span>{}</span></h2>"#,
+        escape_html(s.ch_verification),
+        escape_html(s.ch_verification)
     );
     if ctx.dossier.verification.commands_run.is_empty()
         && ctx.dossier.verification.behavioral_checks.is_empty()
     {
         let _ = writeln!(
             out,
-            r#"<p class="muted">No post-edit verification results recorded yet.</p>"#
+            r#"<p class="muted">{}</p>"#,
+            escape_html(s.no_verification_yet)
         );
     }
     for cmd in &ctx.dossier.verification.commands_run {
         let badge = if cmd.exit_code == 0 {
-            r#"<span class="badge badge-ok">EXIT 0</span>"#
+            format!(r#"<span class="badge badge-ok">{}</span>"#, escape_html(s.exit_ok))
         } else {
-            r#"<span class="badge badge-bad">FAILED</span>"#
+            format!(r#"<span class="badge badge-bad">{}</span>"#, escape_html(s.failed_label))
         };
         let dur_badge = if cmd.duration_ms > 0 {
             format!(r#"<span class="badge badge-soft">{}ms</span>"#, cmd.duration_ms)
@@ -931,9 +1079,9 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         let sha_badge = if !cmd.verified_diff_sha.is_empty()
             && cmd.verified_diff_sha == ctx.diffs.diff_sha256
         {
-            r#"<span class="badge badge-info">DIFF-VERIFIED</span>"#
+            format!(r#"<span class="badge badge-info">{}</span>"#, escape_html(s.diff_verified))
         } else {
-            ""
+            String::new()
         };
         let _ = writeln!(
             out,
@@ -952,13 +1100,14 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     if !ctx.snapshots.is_empty() {
         let _ = writeln!(
             out,
-            r#"<div id="snapshots" style="margin-top:16px;"><h3 style="margin:0 0 8px;font-size:0.96rem;">Characterization Snapshots (Before / After)</h3>"#
+            r#"<div id="snapshots" style="margin-top:16px;"><h3 style="margin:0 0 8px;font-size:0.96rem;">{}</h3>"#,
+            escape_html(s.snapshots_heading)
         );
         for snap in ctx.snapshots {
             let status_badge = if snap.changed {
-                r#"<span class="badge badge-warn">CHANGED</span>"#
+                format!(r#"<span class="badge badge-warn">{}</span>"#, escape_html(s.changed_label))
             } else {
-                r#"<span class="badge badge-ok">UNCHANGED</span>"#
+                format!(r#"<span class="badge badge-ok">{}</span>"#, escape_html(s.unchanged_label))
             };
             let _ = writeln!(
                 out,
@@ -985,13 +1134,17 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     if !ctx.dossier.verification.behavioral_checks.is_empty() {
         let _ = writeln!(
             out,
-            r#"<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>Behavioral Check</th><th>Before</th><th>After</th><th>Result</th></tr></thead><tbody>"#
+            r#"<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+            escape_html(s.th_behavioral_check),
+            escape_html(s.th_before),
+            escape_html(s.th_after),
+            escape_html(s.th_result)
         );
         for bc in &ctx.dossier.verification.behavioral_checks {
             let res = if bc.passed {
-                r#"<span class="badge badge-ok">PASS</span>"#
+                format!(r#"<span class="badge badge-ok">{}</span>"#, escape_html(s.pass_label))
             } else {
-                r#"<span class="badge badge-bad">FAIL</span>"#
+                format!(r#"<span class="badge badge-bad">{}</span>"#, escape_html(s.fail_label))
             };
             let _ = writeln!(
                 out,
@@ -1008,7 +1161,9 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     // Chapter 8: Independent Audit (Unbiased / Blind Review)
     let _ = writeln!(
         out,
-        r#"<section id="audit" class="chapter card" data-chapter="audit" data-chapter-title="8. Independent Audit"><h2><span><span class="section-num">8</span>Independent Unbiased Audit</span>"#
+        r#"<section id="audit" class="chapter card" data-chapter="audit" data-chapter-title="8. {}"><h2><span><span class="section-num">8</span>{}</span>"#,
+        escape_html(s.ch_audit),
+        escape_html(s.ch_audit_full)
     );
     match ctx.audit {
         Some(a) => {
@@ -1018,25 +1173,26 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
                 _ => "badge-bad",
             };
             let fresh_badge = if a.audited_diff_sha == ctx.diffs.diff_sha256 {
-                r#"<span class="badge badge-info">DIFF-MATCHED</span>"#
+                format!(r#"<span class="badge badge-info">{}</span>"#, escape_html(s.diff_matched))
             } else {
-                r#"<span class="badge badge-bad">STALE</span>"#
+                format!(r#"<span class="badge badge-bad">{}</span>"#, escape_html(s.stale_label))
             };
             let _ = writeln!(
                 out,
                 r#"<span style="display:flex;gap:6px;flex-wrap:wrap;"><span class="badge badge-soft">{}</span>{fresh_badge}<span class="badge {v_cls}">{}</span></span></h2>"#,
-                escape_html(&a.mode),
-                escape_html(&a.verdict)
+                escape_html(&lang.audit_mode_label(&a.mode)),
+                escape_html(&lang.verdict_label(&a.verdict))
             );
             let _ = writeln!(
                 out,
-                "<p><strong>Reviewer:</strong> {} · <span class=\"muted mono\">{}</span></p><p>{}</p>",
+                "<p><strong>{}</strong> {} · <span class=\"muted mono\">{}</span></p><p>{}</p>",
+                escape_html(s.reviewer),
                 escape_html(&a.reviewer),
                 escape_html(&a.audited_at),
                 escape_html(&a.summary)
             );
             if !a.bias_guards.is_empty() {
-                let _ = writeln!(out, "<h3>Anti-Bias Guards Applied</h3><ul>");
+                let _ = writeln!(out, "<h3>{}</h3><ul>", escape_html(s.anti_bias_guards));
                 for g in &a.bias_guards {
                     let _ = writeln!(out, "<li>{}</li>", escape_html(g));
                 }
@@ -1045,15 +1201,20 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
             if !a.findings.is_empty() {
                 let _ = writeln!(
                     out,
-                    r#"<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>Severity</th><th>Category</th><th>Location</th><th>Finding</th><th>Recommendation</th></tr></thead><tbody>"#
+                    r#"<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+                    escape_html(s.th_severity),
+                    escape_html(s.th_category),
+                    escape_html(s.th_location),
+                    escape_html(s.th_finding),
+                    escape_html(s.th_recommendation)
                 );
                 for f in &a.findings {
                     let _ = writeln!(
                         out,
                         r#"<tr><td><span class="badge {}">{}</span></td><td>{}</td><td class="mono" style="font-size:0.8rem;">{}</td><td>{}</td><td>{}</td></tr>"#,
                         risk_badge_class(&f.severity),
-                        escape_html(&f.severity),
-                        escape_html(&f.category),
+                        escape_html(&lang.risk_label(&f.severity)),
+                        escape_html(&lang.category_label(&f.category)),
                         escape_html(&f.location),
                         escape_html(&f.description),
                         escape_html(&f.recommendation)
@@ -1064,24 +1225,26 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
             if !a.missed_external_repos.is_empty() {
                 let _ = writeln!(
                     out,
-                    "<p style=\"margin-top:12px;\"><strong>Missed External Repos:</strong> {}</p>",
+                    "<p style=\"margin-top:12px;\"><strong>{}</strong> {}</p>",
+                    escape_html(s.missed_external_repos),
                     escape_html(&a.missed_external_repos.join(", "))
                 );
             }
             if !a.missed_edge_cases.is_empty() {
                 let _ = writeln!(
                     out,
-                    "<p><strong>Missed Edge Cases:</strong> {}</p>",
+                    "<p><strong>{}</strong> {}</p>",
+                    escape_html(s.missed_edge_cases),
                     escape_html(&a.missed_edge_cases.join("; "))
                 );
             }
         }
         None => {
-            let _ = writeln!(out, r#"<span class="badge badge-soft">NOT AUDITED</span></h2>"#);
+            let _ = writeln!(out, r#"<span class="badge badge-soft">{}</span></h2>"#, escape_html(s.not_audited_badge));
             let _ = writeln!(
                 out,
-                r#"<p class="muted">No independent audit recorded yet. Run <code>jujilin audit brief --run {}</code> to generate an anti-bias blind brief for a fresh reviewing agent, then record its verdict with <code>jujilin audit record</code>.</p>"#,
-                escape_html(&ctx.scope.task_id)
+                r#"<p class="muted">{}</p>"#,
+                escape_html(s.no_audit_yet_body)
             );
         }
     }
@@ -1094,44 +1257,61 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     );
     let _ = writeln!(
         out,
-        r#"<section id="signoff" class="chapter card" data-chapter="signoff" data-chapter-title="9. Human Sign-Off"><h2><span><span class="section-num">9</span>Human Sign-Off</span></h2>"#,
+        r#"<section id="signoff" class="chapter card" data-chapter="signoff" data-chapter-title="9. {}"><h2><span><span class="section-num">9</span>{}</span></h2>"#,
+        escape_html(s.ch_signoff),
+        escape_html(s.ch_signoff)
     );
     let _ = writeln!(
         out,
         r#"<div id="review-checklist" class="checklist" data-run-key="{}-{short_sha}">
-  <label><input type="checkbox"> <span>Workflow map accurately reflects entry point, inputs, defaults, transforms, and side effects.</span></label>
-  <label><input type="checkbox"> <span>Root cause diagnostic is backed by concrete reproduction proof.</span></label>
-  <label><input type="checkbox"> <span>Every registered external project and blast-radius hit has been accounted for.</span></label>
-  <label><input type="checkbox"> <span>All detected edge cases have acceptable mitigations or explicit human notes.</span></label>
-  <label><input type="checkbox"> <span>Diff footprint and verification outputs match the intended change.</span></label>
+  <label><input type="checkbox"> <span>{}</span></label>
+  <label><input type="checkbox"> <span>{}</span></label>
+  <label><input type="checkbox"> <span>{}</span></label>
+  <label><input type="checkbox"> <span>{}</span></label>
+  <label><input type="checkbox"> <span>{}</span></label>
 </div>
-<div style="margin-bottom:10px;"><input id="approve-note" class="filter-input" type="text" placeholder="Optional sign-off note (appended as --note &quot;...&quot;)..." style="width:100%;"></div>
+<div style="margin-bottom:10px;"><input id="approve-note" class="filter-input" type="text" placeholder="{}" style="width:100%;"></div>
 <div class="approve-bar">
   <code id="approve-cmd-text" class="approve-cmd" data-base-cmd="{}">{}</code>
-  <button id="copy-approve" class="btn btn-primary" type="button">Copy Command</button>
+  <button id="copy-approve" class="btn btn-primary" type="button" data-label-copy-cmd="{}" data-label-copied="{}">{}</button>
 </div>
 </section>"#,
         escape_html(&ctx.scope.task_id),
+        escape_html(s.check_1),
+        escape_html(s.check_2),
+        escape_html(s.check_3),
+        escape_html(s.check_4),
+        escape_html(s.check_5),
+        escape_html(s.approve_note_placeholder),
         escape_html(&approve_cmd),
-        escape_html(&approve_cmd)
+        escape_html(&approve_cmd),
+        escape_html(s.copy_command),
+        escape_html(s.copied_btn),
+        escape_html(s.copy_command)
     );
 
     // mdBook-style chapter pager
     let _ = writeln!(
         out,
         r#"<nav id="chapter-pager" class="chapter-pager" aria-label="Chapter pagination">
-  <button id="prev-chapter" class="pager-btn" type="button" disabled><span class="pager-dir">← Previous</span><span class="pager-title" id="prev-chapter-title"></span></button>
-  <button id="next-chapter" class="pager-btn pager-next" type="button"><span class="pager-dir">Next →</span><span class="pager-title" id="next-chapter-title">2. Workflow &amp; Data Flow</span></button>
-</nav>"#
+  <button id="prev-chapter" class="pager-btn" type="button" disabled><span class="pager-dir">{}</span><span class="pager-title" id="prev-chapter-title"></span></button>
+  <button id="next-chapter" class="pager-btn pager-next" type="button"><span class="pager-dir">{}</span><span class="pager-title" id="next-chapter-title">2. {}</span></button>
+</nav>"#,
+        escape_html(s.prev_btn),
+        escape_html(s.next_btn),
+        escape_html(s.ch_workflow)
     );
 
     let _ = writeln!(out, "</main>");
     let _ = writeln!(
         out,
-        r#"<footer class="footer">Generated by <strong>jujilin</strong> · Branding: {} (primary <code>{}</code>, accent <code>{}</code>) · Self-contained offline verification book</footer>"#,
+        r#"<footer class="footer">{} <strong>jujilin</strong> · {} {} (primary <code>{}</code>, accent <code>{}</code>) · {}</footer>"#,
+        escape_html(s.footer_generated_by),
+        escape_html(s.footer_branding),
         escape_html(&b.source),
         escape_html(&b.primary),
-        escape_html(&b.accent)
+        escape_html(&b.accent),
+        escape_html(s.footer_offline)
     );
     let _ = writeln!(out, "</div></div>");
     let _ = writeln!(out, "<script>{REPORT_JS}</script>");
@@ -1255,7 +1435,9 @@ fn render_coupling_svg(
     primary_name: &str,
     impacts: &[crate::state::ExternalImpact],
     db_objects_count: usize,
+    lang: Lang,
 ) -> String {
+    let s = lang.strings();
     let mut right_nodes: Vec<(String, String, &'static str)> = impacts
         .iter()
         .map(|i| {
@@ -1267,7 +1449,7 @@ fn render_coupling_svg(
             (
                 trunc_chars(&i.project, 24),
                 trunc_chars(
-                    &format!("{} · {}", if i.checked { "CHECKED" } else { "UNCHECKED" }, i.risk),
+                    &format!("{} · {}", lang.checked_label(i.checked), lang.risk_label(&i.risk)),
                     24,
                 ),
                 color,
@@ -1276,8 +1458,8 @@ fn render_coupling_svg(
         .collect();
     if db_objects_count > 0 {
         right_nodes.push((
-            "Live Database".to_string(),
-            format!("{db_objects_count} object(s) matched"),
+            s.live_database.to_string(),
+            format!("{db_objects_count} {}", s.objects_matched),
             "var(--accent)",
         ));
     }
@@ -1308,9 +1490,10 @@ fn render_coupling_svg(
     );
     let _ = write!(
         s,
-        r#"<text x="{}" y="{}" font-size="10" font-weight="700" fill="var(--accent-text)">PRIMARY PROJECT</text>"#,
+        r#"<text x="{}" y="{}" font-size="10" font-weight="700" fill="var(--accent-text)">{}</text>"#,
         left_x + 12,
-        left_y + 21
+        left_y + 21,
+        escape_html(lang.strings().primary_project_caps)
     );
     let _ = write!(
         s,

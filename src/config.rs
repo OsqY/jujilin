@@ -20,6 +20,14 @@ pub struct JujilinConfig {
     #[serde(default)]
     pub enforce_planned_files: bool,
 
+    /// Preferred report/brief language ("auto", "en", "es", "pt", "fr", "de").
+    #[serde(default)]
+    pub language: String,
+
+    /// Model tier & reasoning effort delegation policy for subagents.
+    #[serde(default)]
+    pub routing: RoutingConfig,
+
     /// Optional branding for generated HTML verification reports.
     #[serde(default)]
     pub branding: Option<BrandingConfig>,
@@ -93,12 +101,69 @@ pub struct BrandingConfig {
     /// "auto" (default) extracts colors from the logo; "manual" uses only overrides/defaults.
     #[serde(default = "default_palette_mode")]
     pub palette_mode: String,
+    /// Default HTML report color theme: "auto" (follows OS prefers-color-scheme), "dark", or "light".
+    #[serde(default = "default_theme_mode")]
+    pub theme: String,
     #[serde(default)]
     pub colors: Option<ColorOverrides>,
 }
 
 fn default_palette_mode() -> String {
     "auto".to_string()
+}
+
+fn default_theme_mode() -> String {
+    "auto".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TierEffort {
+    pub model_tier: String,
+    pub effort: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoutingConfig {
+    /// Open-ended bugfix / no-context discovery / blind audit (use big model + high effort).
+    #[serde(default = "default_high_tier")]
+    pub no_context_discovery: TierEffort,
+    /// Tightly scoped subtask with clear context & concrete file:line pointers (use low model + low effort).
+    #[serde(default = "default_low_tier")]
+    pub scoped_subtask: TierEffort,
+    /// Cross-file synthesis with moderate context.
+    #[serde(default = "default_medium_tier")]
+    pub complex_synthesis: TierEffort,
+}
+
+fn default_high_tier() -> TierEffort {
+    TierEffort {
+        model_tier: "high".to_string(),
+        effort: "high".to_string(),
+    }
+}
+
+fn default_medium_tier() -> TierEffort {
+    TierEffort {
+        model_tier: "medium".to_string(),
+        effort: "medium".to_string(),
+    }
+}
+
+fn default_low_tier() -> TierEffort {
+    TierEffort {
+        model_tier: "low".to_string(),
+        effort: "low".to_string(),
+    }
+}
+
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        Self {
+            no_context_discovery: default_high_tier(),
+            scoped_subtask: default_low_tier(),
+            complex_synthesis: default_medium_tier(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

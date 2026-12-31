@@ -157,6 +157,9 @@ pub struct Dossier {
     pub stage: String,
     #[serde(default = "default_risk")]
     pub risk_level: String,
+    /// Optional conversation/report language ("en", "es", "pt", "fr", "de", or empty for auto-detect).
+    #[serde(default)]
+    pub language: String,
     #[serde(default)]
     pub problem: ProblemSection,
     #[serde(default)]
@@ -283,6 +286,18 @@ pub struct EdgeCase {
     pub severity: String,
     #[serde(default)]
     pub scenario: String,
+    /// Deeper context explaining how, where, and under what conditions this edge case occurs.
+    #[serde(default)]
+    pub context: String,
+    /// Concrete input, payload, SQL row, or reproduction example illustrating the edge case.
+    #[serde(default)]
+    pub example: String,
+    /// Expected correct behavior once handled/fixed.
+    #[serde(default)]
+    pub expected_behavior: String,
+    /// Source/SQL/contract references (`file:line`) involved in this edge case.
+    #[serde(default)]
+    pub references: Vec<String>,
     #[serde(default)]
     pub mitigation: String,
     /// "needs_human_check" | "mitigated" | "verified" | "out_of_scope"
@@ -381,6 +396,7 @@ impl Dossier {
         Self {
             stage: "pre-edit".to_string(),
             risk_level: "MEDIUM".to_string(),
+            language: String::new(),
             problem: ProblemSection {
                 summary: scope.title.clone(),
                 description: "TODO: Describe the exact bug or requirement, affected behavior, and constraints.".to_string(),
@@ -417,6 +433,10 @@ impl Dossier {
                 title: "TODO: Edge case title".to_string(),
                 severity: "MEDIUM".to_string(),
                 scenario: "TODO: When could this break or behave unexpectedly?".to_string(),
+                context: String::new(),
+                example: String::new(),
+                expected_behavior: String::new(),
+                references: Vec::new(),
                 mitigation: "TODO: How the fix prevents or handles it.".to_string(),
                 status: "needs_human_check".to_string(),
                 resolution_note: String::new(),

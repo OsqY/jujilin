@@ -13,8 +13,8 @@ use jujilin::state::{
     Scope, WorkflowStep, compute_run_hash, resolve_external_spec,
 };
 use jujilin::{
-    audit, branding, brief, cache, ci, db, diff, doctor, gate, git_policy, installer, portal,
-    renderer, scanner, schema, setup, state, tui, verify,
+    audit, branding, brief, cache, ci, db, diff, doctor, gate, git_policy, i18n, installer, portal,
+    renderer, scanner, schema, setup, state, tui, updater, verify,
 };
 
 fn main() {
@@ -104,6 +104,7 @@ fn run(cli: Cli) -> Result<()> {
             modules,
             symbols,
             external_repos,
+            lang,
             dir,
         } => {
             let root = resolve_dir(dir)?;
@@ -176,7 +177,10 @@ fn run(cli: Cli) -> Result<()> {
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
 
-            let dossier = Dossier::starter(&scope);
+            let mut dossier = Dossier::starter(&scope);
+            if let Some(l) = lang {
+                dossier.language = l;
+            }
             state::write_json(&run_dir.join("scope.json"), &scope)?;
             state::write_json(&run_dir.join("dossier.json"), &dossier)?;
             state::write_active_run(&root, &task)?;
@@ -324,12 +328,29 @@ fn run(cli: Cli) -> Result<()> {
             repo,
             all,
             out,
+            lang: cli_lang,
             dir,
         } => {
             let root = resolve_dir(dir)?;
+            let config = JujilinConfig::load_optional(&root)?;
             let run_id = resolve_run_id(&root, run)?;
             let run_dir = state::run_dir(&root, &run_id);
             let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+            let dossier_opt = state::read_optional_json::<Dossier>(&run_dir.join("dossier.json"))?;
+            let sample = format!(
+                "{} {}",
+                scope.title,
+                dossier_opt
+                    .as_ref()
+                    .map(|d| d.problem.description.as_str())
+                    .unwrap_or("")
+            );
+            let lang = i18n::resolve_lang(
+                cli_lang.as_deref(),
+                dossier_opt.as_ref().map(|d| d.language.as_str()),
+                Some(&config.language),
+                &sample,
+            );
             let blast_path = run_dir.join("blast-radius.json");
             let blast = if blast_path.exists() {
                 Some(state::read_json(&blast_path)?)
@@ -345,7 +366,13 @@ fn run(cli: Cli) -> Result<()> {
                     repos.push(ext.name.clone());
                 }
                 for name in repos {
-                    let md = brief::build_repo_brief(&scope, blast.as_ref(), &name);
+                    let md = brief::build_repo_brief_with_options(
+                        &scope,
+                        blast.as_ref(),
+                        &name,
+                        lang,
+                        &config.routing,
+                    );
                     let path = briefs_dir.join(format!("{name}.md"));
                     fs::write(&path, md)?;
                     println!("  + {}", path.display());
@@ -353,7 +380,12 @@ fn run(cli: Cli) -> Result<()> {
                 let db_path = run_dir.join("db-objects.json");
                 if db_path.exists() {
                     let live_db: db::LiveDbReport = state::read_json(&db_path)?;
-                    let md = brief::build_database_brief(&scope, &live_db);
+                    let md = brief::build_database_brief_with_options(
+                        &scope,
+                        &live_db,
+                        lang,
+                        &config.routing,
+                    );
                     let path = briefs_dir.join("database.md");
                     fs::write(&path, md)?;
                     println!("  + {}", path.display());
@@ -362,7 +394,13 @@ fn run(cli: Cli) -> Result<()> {
             }
 
             let target = repo.unwrap_or_else(|| "primary".to_string());
-            let md = brief::build_repo_brief(&scope, blast.as_ref(), &target);
+            let md = brief::build_repo_brief_with_options(
+                &scope,
+                blast.as_ref(),
+                &target,
+                lang,
+                &config.routing,
+            );
             if let Some(p) = out {
                 if let Some(parent) = p.parent() {
                     fs::create_dir_all(parent)?;
@@ -561,6 +599,8 @@ fn run(cli: Cli) -> Result<()> {
             logo,
             favicon,
             out,
+            lang: cli_lang,
+            theme: cli_theme,
             dir,
         } => {
             let root = resolve_dir(dir)?;
@@ -596,6 +636,15 @@ fn run(cli: Cli) -> Result<()> {
             let audit_report: Option<audit::AuditReport> =
                 state::read_optional_json(&run_dir.join("audit.json"))?;
 
+            let sample = format!("{} {}", scope.title, dossier.problem.description);
+            let lang = i18n::resolve_lang(
+                cli_lang.as_deref(),
+                Some(&dossier.language),
+                Some(&config.language),
+                &sample,
+            );
+            let theme = i18n::resolve_theme(cli_theme.as_deref(), config.branding.as_ref());
+
             let html = renderer::render_html(&renderer::RenderContext {
                 scope: &scope,
                 dossier: &dossier,
@@ -609,6 +658,8 @@ fn run(cli: Cli) -> Result<()> {
                 dossier_sha: &dossier_hash,
                 approval: approval.as_ref(),
                 config_project_name: &config.display_project_name(&root),
+                lang,
+                theme,
             });
 
             let out_path = out.unwrap_or_else(|| match stage {
@@ -846,6 +897,10 @@ fn run(cli: Cli) -> Result<()> {
                         "title": "Short edge-case title",
                         "severity": "LOW | MEDIUM | HIGH | CRITICAL",
                         "scenario": "When could this fail or behave unexpectedly?",
+                        "context": "How/where this happens (caller, form, trigger, concurrency window)",
+                        "example": "Concrete input payload, SQL row, or repro sequence",
+                        "expected_behavior": "Expected result once handled properly",
+                        "references": ["path/to/file:line"],
                         "mitigation": "How the fix handles or prevents it",
                         "status": "needs_human_check | mitigated | verified | out_of_scope",
                         "resolution_note": "Required for final stage if status is needs_human_check"
@@ -937,6 +992,8 @@ fn run(cli: Cli) -> Result<()> {
             out,
             logo,
             favicon,
+            lang: cli_lang,
+            theme: cli_theme,
             dir,
         } => {
             let root = resolve_dir(dir)?;
@@ -947,10 +1004,20 @@ fn run(cli: Cli) -> Result<()> {
                 logo.as_deref(),
                 favicon.as_deref(),
             )?;
-            let html = portal::render_portal_html(
+            let project_name = config.display_project_name(&root);
+            let lang = i18n::resolve_lang(
+                cli_lang.as_deref(),
+                None,
+                Some(&config.language),
+                &project_name,
+            );
+            let theme = i18n::resolve_theme(cli_theme.as_deref(), config.branding.as_ref());
+            let html = portal::render_portal_html_with_options(
                 &root,
                 &resolved_branding,
-                &config.display_project_name(&root),
+                &project_name,
+                lang,
+                theme,
             )?;
             let out_path = out.unwrap_or_else(|| state::state_root(&root).join("index.html"));
             if let Some(parent) = out_path.parent() {
@@ -1011,6 +1078,7 @@ fn run(cli: Cli) -> Result<()> {
                 description,
                 acceptance_criteria,
                 risk,
+                lang,
                 run,
                 dir,
             } => {
@@ -1030,6 +1098,9 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 if let Some(r) = risk {
                     dossier.risk_level = r.to_ascii_uppercase();
+                }
+                if let Some(l) = lang {
+                    dossier.language = l;
                 }
                 state::write_json(&run_dir.join("dossier.json"), &dossier)?;
                 let hash = compute_run_hash(&scope, &dossier)?;
@@ -1157,6 +1228,10 @@ fn run(cli: Cli) -> Result<()> {
                 title,
                 severity,
                 scenario,
+                context,
+                example,
+                expected,
+                references,
                 mitigation,
                 status,
                 resolution,
@@ -1177,6 +1252,10 @@ fn run(cli: Cli) -> Result<()> {
                     title,
                     severity: severity.to_ascii_uppercase(),
                     scenario,
+                    context,
+                    example,
+                    expected_behavior: expected,
+                    references,
                     mitigation,
                     status,
                     resolution_note: resolution,
@@ -1370,8 +1449,14 @@ fn run(cli: Cli) -> Result<()> {
                 println!("  brief:      {}", brief_path.display());
                 Ok(())
             }
-            AuditAction::Brief { run, out, dir } => {
+            AuditAction::Brief {
+                run,
+                out,
+                lang: cli_lang,
+                dir,
+            } => {
                 let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
                 let run_id = resolve_run_id(&root, run)?;
                 let run_dir = state::run_dir(&root, &run_id);
                 let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
@@ -1384,8 +1469,15 @@ fn run(cli: Cli) -> Result<()> {
                 let ver: Option<verify::VerificationRecord> =
                     state::read_optional_json(&run_dir.join("verification.json"))?;
                 let snapshots = verify::load_snapshot_diffs(&root, &run_id);
+                let sample = format!("{} {}", scope.title, dossier.problem.description);
+                let lang = i18n::resolve_lang(
+                    cli_lang.as_deref(),
+                    Some(&dossier.language),
+                    Some(&config.language),
+                    &sample,
+                );
 
-                let md = audit::build_blind_audit_brief(
+                let md = audit::build_blind_audit_brief_with_options(
                     &scope,
                     &dossier,
                     &diffs,
@@ -1393,6 +1485,8 @@ fn run(cli: Cli) -> Result<()> {
                     live_db.as_ref(),
                     ver.as_ref(),
                     &snapshots,
+                    lang,
+                    &config.routing,
                 );
                 let out_path = out.unwrap_or_else(|| run_dir.join("briefs").join("blind-audit.md"));
                 if let Some(parent) = out_path.parent() {
@@ -1453,9 +1547,11 @@ fn run(cli: Cli) -> Result<()> {
             run,
             blind,
             out,
+            lang: cli_lang,
             dir,
         } => {
             let root = resolve_dir(dir)?;
+            let config = JujilinConfig::load_optional(&root)?;
             let run_id = resolve_run_id(&root, run)?;
             let run_dir = state::run_dir(&root, &run_id);
             let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
@@ -1463,6 +1559,13 @@ fn run(cli: Cli) -> Result<()> {
             let diffs = diff::collect_diffs(&scope)?;
             let ver: Option<verify::VerificationRecord> =
                 state::read_optional_json(&run_dir.join("verification.json"))?;
+            let sample = format!("{} {}", scope.title, dossier.problem.description);
+            let lang = i18n::resolve_lang(
+                cli_lang.as_deref(),
+                Some(&dossier.language),
+                Some(&config.language),
+                &sample,
+            );
 
             let md = if blind {
                 let blast: Option<scanner::BlastRadiusReport> =
@@ -1470,7 +1573,7 @@ fn run(cli: Cli) -> Result<()> {
                 let live_db: Option<db::LiveDbReport> =
                     state::read_optional_json(&run_dir.join("db-objects.json"))?;
                 let snapshots = verify::load_snapshot_diffs(&root, &run_id);
-                audit::build_blind_audit_brief(
+                audit::build_blind_audit_brief_with_options(
                     &scope,
                     &dossier,
                     &diffs,
@@ -1478,11 +1581,21 @@ fn run(cli: Cli) -> Result<()> {
                     live_db.as_ref(),
                     ver.as_ref(),
                     &snapshots,
+                    lang,
+                    &config.routing,
                 )
             } else {
                 let audit_rep: Option<audit::AuditReport> =
                     state::read_optional_json(&run_dir.join("audit.json"))?;
-                audit::build_handoff_doc(&scope, &dossier, &diffs, ver.as_ref(), audit_rep.as_ref())
+                audit::build_handoff_doc_with_options(
+                    &scope,
+                    &dossier,
+                    &diffs,
+                    ver.as_ref(),
+                    audit_rep.as_ref(),
+                    lang,
+                    &config.routing,
+                )
             };
 
             if let Some(p) = out {
@@ -1534,6 +1647,81 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Tui { dir } => {
             let root = resolve_dir(dir)?;
             tui::run_tui(&root)
+        }
+
+        Commands::Update {
+            workspace_only,
+            binary_only,
+            check,
+            force_docs,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let do_workspace = !binary_only;
+            let do_binary = !workspace_only;
+
+            if check {
+                if do_workspace {
+                    let st = updater::check_workspace_status(&root);
+                    if !st.configured {
+                        println!("Workspace: not configured (run `jujilin setup`).");
+                    } else if st.needs_update {
+                        println!(
+                            "Workspace: UPDATE AVAILABLE (installed={}, cli=v{})",
+                            st.installed_version.as_deref().unwrap_or("untracked"),
+                            st.current_version
+                        );
+                        for r in &st.reasons {
+                            println!("  - {r}");
+                        }
+                    } else {
+                        println!("Workspace: UP TO DATE (v{})", st.current_version);
+                    }
+                }
+                if do_binary {
+                    match updater::check_latest_release() {
+                        Ok(rc) if rc.update_available => {
+                            println!(
+                                "Binary:    UPDATE AVAILABLE (v{} -> {}, {})",
+                                rc.current_version, rc.latest_version, rc.release_url
+                            );
+                        }
+                        Ok(rc) => {
+                            println!(
+                                "Binary:    UP TO DATE (v{}, latest {})",
+                                rc.current_version, rc.latest_version
+                            );
+                        }
+                        Err(e) => println!("Binary:    unable to check ({e:#})"),
+                    }
+                }
+                return Ok(());
+            }
+
+            if do_workspace {
+                let st = updater::check_workspace_status(&root);
+                if st.configured {
+                    let rep = updater::upgrade_workspace(&root, force_docs)?;
+                    println!("Workspace upgraded to v{}:", env!("CARGO_PKG_VERSION"));
+                    for f in &rep.updated_files {
+                        println!("  ~ {}", f.display());
+                    }
+                    for f in &rep.preserved_files {
+                        println!("  = {} (preserved)", f.display());
+                    }
+                    for n in &rep.notes {
+                        println!("  * {n}");
+                    }
+                } else {
+                    println!("Workspace not configured; skipped hook upgrade.");
+                }
+            }
+
+            if do_binary {
+                let msg = updater::update_binary_from_github()?;
+                println!("{msg}");
+            }
+            Ok(())
         }
 
         Commands::Gate { .. } => unreachable!("handled in main"),

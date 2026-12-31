@@ -86,6 +86,10 @@ fn fill_valid_pre_edit_dossier(scope: &Scope, dossier: &mut Dossier) {
         title: "Explicit zero vs omitted field".to_string(),
         severity: "HIGH".to_string(),
         scenario: "Caller intentionally sends discount_rate: 0.0 to clear a discount.".to_string(),
+        context: "Partial update endpoint is shared by admin UI and external sync worker.".to_string(),
+        example: "{\"discount_rate\": 0.0}".to_string(),
+        expected_behavior: "Updates discount_rate to 0.0 without touching omitted fields.".to_string(),
+        references: vec!["src/orders/controller.rs:12".to_string()],
         mitigation: "Option<f64> distinguishes None (keep) from Some(0.0) (clear).".to_string(),
         status: "mitigated".to_string(),
         resolution_note: "Covered by unit tests for None and Some(0.0).".to_string(),
@@ -123,6 +127,7 @@ fn branding_optional_default_and_logo_auto_palette() {
         logo: Some(logo_path),
         favicon: None,
         palette_mode: "auto".to_string(),
+        theme: "auto".to_string(),
         colors: None,
     };
     let auto = resolve_branding(dir.path(), Some(&cfg), None, None).unwrap();
@@ -212,6 +217,8 @@ fn multi_repo_scan_and_validation_and_html_render() {
         dossier_sha: &sha,
         approval: None,
         config_project_name: "orders-core",
+        lang: jujilin::i18n::Lang::En,
+        theme: jujilin::i18n::ThemeMode::Auto,
     });
 
     assert!(html.contains("data:image/png;base64,"));
@@ -746,6 +753,8 @@ CREATE TRIGGER trg_orders_touch AFTER UPDATE ON orders BEGIN SELECT 1; END;
         dossier_sha: &sha,
         approval: None,
         config_project_name: "demo",
+        lang: jujilin::i18n::Lang::En,
+        theme: jujilin::i18n::ThemeMode::Auto,
     });
     assert!(html.contains(r#"id="call-graph""#));
     if live_db.is_some() {
@@ -1039,6 +1048,8 @@ fn v04_incremental_scan_db_cache_and_book_polish() {
         dossier_sha: "abcdef1234567890",
         approval: None,
         config_project_name: "demo",
+        lang: jujilin::i18n::Lang::En,
+        theme: jujilin::i18n::ThemeMode::Auto,
     });
     assert!(html.contains(r#"id="print-btn""#));
     assert!(html.contains("Audit Verdict"));
@@ -1301,6 +1312,8 @@ fn v05_spanish_unicode_symbols_latin1_and_utf16_support() {
         dossier_sha: "abcdef1234567890",
         approval: None,
         config_project_name: "demo-es",
+        lang: jujilin::i18n::Lang::Es,
+        theme: jujilin::i18n::ThemeMode::Auto,
     });
     assert!(html.contains("src/módulo facturación/cálculo_año.sql"));
     assert!(html.contains("Peña"));
@@ -1320,4 +1333,350 @@ fn v05_spanish_unicode_symbols_latin1_and_utf16_support() {
     app.handle_key(press(KeyCode::Enter));
     assert_eq!(app.filtered_count(), 1);
     assert_eq!(app.selected_run().unwrap().task_id, "es-1");
+}
+
+#[test]
+fn v06_i18n_human_labels_dark_theme_and_delegation_routing() {
+    use jujilin::analyzers::SqlFinding;
+    use jujilin::audit::build_blind_audit_brief_with_options;
+    use jujilin::brief::build_repo_brief_with_options;
+    use jujilin::config::RoutingConfig;
+    use jujilin::i18n::{Lang, ThemeMode, detect_lang_from_text};
+    use jujilin::portal::render_portal_html_with_options;
+    use jujilin::scanner::{BlastRadiusReport, ScanMatch};
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    run_setup(root, AdapterKind::Antigravity, false, false).unwrap();
+
+    // Setup scaffolds language, routing, and delegation rules in SKILL.md & AGENTS.md.
+    let yaml = fs::read_to_string(root.join("jujilin.yaml")).unwrap();
+    assert!(yaml.contains("language: \"auto\""));
+    assert!(yaml.contains("routing:"));
+    let skill = fs::read_to_string(root.join(".agents/skills/jujilin-verify/SKILL.md")).unwrap();
+    assert!(skill.contains("Low model / Low effort"));
+    assert!(skill.contains("High model / High effort"));
+    let agents = fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("low-tier / low-effort"));
+    assert!(agents.contains("high-tier / high-effort"));
+
+    // Spanish auto-detection.
+    assert_eq!(
+        detect_lang_from_text("Revisión de actualización en el módulo de facturación del cliente"),
+        Lang::Es
+    );
+    assert_eq!(
+        detect_lang_from_text("Fix discount calculation bug in orders table"),
+        Lang::En
+    );
+
+    let scope_es = Scope {
+        task_id: "es-06".to_string(),
+        title: "Revisión de actualización en facturación".to_string(),
+        project_name: "erp-es".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec!["facturación".to_string()],
+        external_projects: vec![],
+        created_at: "2026-12-31T00:00:00Z".to_string(),
+    };
+    let mut dossier = Dossier::starter(&scope_es);
+    dossier.language = "es".to_string();
+    dossier.edge_cases[0].status = "needs_human_check".to_string();
+    dossier.edge_cases[0].title = "Nulos en cliente".to_string();
+    dossier.edge_cases[0].scenario = "Cuando falta RFC".to_string();
+    dossier.edge_cases[0].mitigation = "Validar antes de guardar".to_string();
+
+    let blast = BlastRadiusReport {
+        generated_at: "2026-12-31T00:00:00Z".to_string(),
+        symbols: vec!["facturación".to_string()],
+        repos_scanned: 1,
+        total_matches: 2,
+        truncated: false,
+        warnings: vec![],
+        matches: vec![
+            ScanMatch {
+                repo: "primary".to_string(),
+                path: "src/facturacion.sql".to_string(),
+                line: 10,
+                symbol: "facturación".to_string(),
+                snippet: "UPDATE facturación SET total = 0".to_string(),
+            },
+            ScanMatch {
+                repo: "primary".to_string(),
+                path: "src/sp.sql".to_string(),
+                line: 3,
+                symbol: "facturación".to_string(),
+                snippet: "CREATE PROCEDURE sp_facturación".to_string(),
+            },
+        ],
+        sql_findings: vec![
+            SqlFinding {
+                repo: "primary".to_string(),
+                path: "src/sp.sql".to_string(),
+                line: 3,
+                kind: "stored_proc".to_string(),
+                entity: "facturación".to_string(),
+                snippet: "CREATE PROCEDURE sp_facturación".to_string(),
+            },
+            SqlFinding {
+                repo: "primary".to_string(),
+                path: "src/facturacion.sql".to_string(),
+                line: 10,
+                kind: "write_update".to_string(),
+                entity: "facturación".to_string(),
+                snippet: "UPDATE facturación SET total = 0".to_string(),
+            },
+        ],
+        contract_findings: vec![],
+        call_graph: vec![],
+        cache_hits: 0,
+        cache_misses: 0,
+    };
+
+    let branding = resolve_branding(root, None, None, None).unwrap();
+
+    // Spanish HTML book with forced dark theme.
+    let html_es = render_html(&RenderContext {
+        scope: &scope_es,
+        dossier: &dossier,
+        blast: Some(&blast),
+        live_db: None,
+        audit: None,
+        diffs: &jujilin::diff::DiffBundle::default(),
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: "abcdef1234567890",
+        approval: None,
+        config_project_name: "erp-es",
+        lang: Lang::Es,
+        theme: ThemeMode::Dark,
+    });
+    assert!(html_es.contains(r#"lang="es""#));
+    assert!(html_es.contains(r#"data-theme="dark""#));
+    assert!(html_es.contains(r#"data-default-theme="dark""#));
+    assert!(html_es.contains("color-scheme: dark"));
+    assert!(html_es.contains("prefers-color-scheme: dark"));
+    assert!(html_es.contains("Resumen y Problema"));
+    assert!(html_es.contains("Casos Borde e Invariantes"));
+    assert!(html_es.contains("Aprobación Humana"));
+    assert!(html_es.contains("Requiere revisión humana"));
+    assert!(html_es.contains("Procedimiento almacenado"));
+    assert!(html_es.contains("Actualización SQL"));
+    // No raw snake_case token in visible banner/badges!
+    assert!(!html_es.contains("<code>needs_human_check</code>"));
+    assert!(!html_es.contains(">STORED_PROC<"));
+    assert!(!html_es.contains(">WRITE_UPDATE<"));
+
+    // English HTML book uses human-readable labels too.
+    let html_en = render_html(&RenderContext {
+        scope: &scope_es,
+        dossier: &dossier,
+        blast: Some(&blast),
+        live_db: None,
+        audit: None,
+        diffs: &jujilin::diff::DiffBundle::default(),
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: "abcdef1234567890",
+        approval: None,
+        config_project_name: "erp-en",
+        lang: Lang::En,
+        theme: ThemeMode::Auto,
+    });
+    assert!(html_en.contains("Needs Human Review"));
+    assert!(html_en.contains("Stored Procedure"));
+    assert!(html_en.contains("SQL Update"));
+    assert!(html_en.contains("Pre-Edit Review"));
+    assert!(!html_en.contains("<code>needs_human_check</code>"));
+
+    // Portal supports localized Spanish + dark theme + OS preference script.
+    let portal_es =
+        render_portal_html_with_options(root, &branding, "erp-es", Lang::Es, ThemeMode::Dark)
+            .unwrap();
+    assert!(portal_es.contains(r#"lang="es""#));
+    assert!(portal_es.contains(r#"data-theme="dark""#));
+    assert!(portal_es.contains("Archivo de Verificación jujilin"));
+    assert!(portal_es.contains("prefers-color-scheme: dark"));
+
+    // Delegation routing: scoped brief with hits -> Low / Low; no scan context -> High / High; blind audit -> High / High.
+    let routing = RoutingConfig::default();
+    let scoped_brief_es =
+        build_repo_brief_with_options(&scope_es, Some(&blast), "primary", Lang::Es, &routing);
+    assert!(scoped_brief_es.contains("Delegación Recomendada de Modelo y Esfuerzo"));
+    assert!(scoped_brief_es.contains("`Bajo`"));
+    assert!(scoped_brief_es.contains("Procedimiento almacenado"));
+
+    let no_ctx_brief_en =
+        build_repo_brief_with_options(&scope_es, None, "primary", Lang::En, &routing);
+    assert!(no_ctx_brief_en.contains("Recommended Model & Effort Delegation"));
+    assert!(no_ctx_brief_en.contains("`High`"));
+
+    let blind_brief = build_blind_audit_brief_with_options(
+        &scope_es,
+        &dossier,
+        &jujilin::diff::DiffBundle::default(),
+        Some(&blast),
+        None,
+        None,
+        &[],
+        Lang::En,
+        &routing,
+    );
+    assert!(blind_brief.contains("Recommended Model & Effort Delegation"));
+    assert!(blind_brief.contains("`High`"));
+}
+
+#[test]
+fn v06_rich_edge_cases_and_non_destructive_workspace_update() {
+    use jujilin::doctor::{CheckStatus, run_doctor};
+    use jujilin::i18n::{Lang, ThemeMode};
+    use jujilin::tui::AppState;
+    use jujilin::updater::{check_workspace_status, is_newer_version};
+
+    // 1. Semver comparison helper.
+    assert!(is_newer_version("v0.6.0", "0.5.0"));
+    assert!(is_newer_version("1.0.0", "0.9.9"));
+    assert!(!is_newer_version("v0.6.0", "0.6.0"));
+    assert!(!is_newer_version("0.5.9", "0.6.0"));
+
+    // 2. Rich edge-case recording via CLI flags and HTML rendering.
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    let bin = env!("CARGO_BIN_EXE_jujilin");
+    assert!(
+        Command::new(bin)
+            .args(["init", "--task", "ec-rich", "--title", "Rich edge cases", "--dir"])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .args([
+                "record",
+                "edge-case",
+                "--id",
+                "EC-99",
+                "--category",
+                "concurrency",
+                "--title",
+                "Double submit race",
+                "--severity",
+                "HIGH",
+                "--scenario",
+                "User clicks Save twice before first response finishes",
+                "--context",
+                "Both POST requests hit update_order simultaneously without idempotency key",
+                "--example",
+                "POST /orders/42 {\"total\": 100}\nPOST /orders/42 {\"total\": 100}",
+                "--expected",
+                "Second request is deduplicated or rejected with 409 Conflict",
+                "--ref",
+                "src/orders.rs:42",
+                "--mitigation",
+                "Require Idempotency-Key header and unique DB index",
+                "--status",
+                "needs_human_check",
+                "--dir",
+            ])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let rdir = jujilin::state::run_dir(root, "ec-rich");
+    let scope: Scope = jujilin::state::read_json(&rdir.join("scope.json")).unwrap();
+    let dossier: Dossier = jujilin::state::read_json(&rdir.join("dossier.json")).unwrap();
+    assert_eq!(dossier.edge_cases[0].references, vec!["src/orders.rs:42"]);
+    let branding = resolve_branding(root, None, None, None).unwrap();
+    let html = render_html(&RenderContext {
+        scope: &scope,
+        dossier: &dossier,
+        blast: None,
+        live_db: None,
+        audit: None,
+        diffs: &jujilin::diff::DiffBundle::default(),
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: "abcdef1234567890",
+        approval: None,
+        config_project_name: "demo",
+        lang: Lang::En,
+        theme: ThemeMode::Auto,
+    });
+    assert!(html.contains("Context:"));
+    assert!(html.contains("Both POST requests hit update_order"));
+    assert!(html.contains("Concrete Example:"));
+    assert!(html.contains("Expected Behavior:"));
+    assert!(html.contains("409 Conflict"));
+    assert!(html.contains("src/orders.rs:42"));
+
+    // 3. Older workspace drift detection & non-destructive upgrade via TUI `:update-hooks`.
+    fs::create_dir_all(root.join(".agents/skills/jujilin-verify")).unwrap();
+    fs::write(
+        root.join("jujilin.yaml"),
+        "# user custom comment\nproject:\n  name: legacy-erp\nstrict_gate: true\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".agents/hooks.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "my-custom-hook": { "Stop": [] },
+            "jujilin-gate": { "PreToolUse": [{ "matcher": "edit_file", "hooks": [] }] }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(root.join(".agents/skills/jujilin-verify/SKILL.md"), "# old skill\n").unwrap();
+    fs::write(root.join("AGENTS.md"), "# MY CUSTOM TEAM RULES\n").unwrap();
+    write_json(
+        &root.join(".jujilin/setup-meta.json"),
+        &jujilin::updater::SetupMeta {
+            cli_version: "0.4.0".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            adapters: vec!["antigravity".to_string()],
+        },
+    )
+    .unwrap();
+
+    let st_before = check_workspace_status(root);
+    assert!(st_before.configured);
+    assert!(st_before.needs_update);
+    let checks = run_doctor(root);
+    assert!(
+        checks
+            .iter()
+            .any(|c| c.name == "setup_version" && c.status == CheckStatus::Warn)
+    );
+
+    let mut app = AppState::new(root).unwrap();
+    assert!(app.workspace_status().needs_update);
+    app.execute_command("update-hooks");
+    assert!(!app.workspace_status().needs_update);
+
+    // Custom hook, AGENTS.md, and jujilin.yaml comments/settings MUST be preserved.
+    let hooks_after: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join(".agents/hooks.json")).unwrap()).unwrap();
+    assert!(hooks_after.get("my-custom-hook").is_some());
+    assert!(
+        hooks_after["jujilin-gate"]["PreToolUse"][0]["matcher"]
+            .as_str()
+            .unwrap()
+            .contains("run_command")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("AGENTS.md")).unwrap(),
+        "# MY CUSTOM TEAM RULES\n"
+    );
+    let yaml_after = fs::read_to_string(root.join("jujilin.yaml")).unwrap();
+    assert!(yaml_after.contains("# user custom comment"));
+    assert!(yaml_after.contains("strict_gate: true"));
+    assert!(yaml_after.contains("language: \"auto\""));
+    assert!(yaml_after.contains("routing:"));
 }

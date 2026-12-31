@@ -139,6 +139,10 @@ fn main() {
             title: "Explicit zero vs omitted key".to_string(),
             severity: "HIGH".to_string(),
             scenario: "Client explicitly sends discount_rate: 0.0 to remove an existing discount.".to_string(),
+            context: "PATCH /orders/{id} previously coerced both missing and zero values to 0.0.".to_string(),
+            example: "{\"discount_rate\": 0.0}".to_string(),
+            expected_behavior: "Clears existing discount to 0.0 while omitted key keeps prior value.".to_string(),
+            references: vec!["src/orders/controller.rs:42".to_string()],
             mitigation: "Option<f64> maps omitted -> None (preserve) and 0.0 -> Some(0.0) (clear).".to_string(),
             status: "verified".to_string(),
             resolution_note: "Both cases covered in patch regression tests.".to_string(),
@@ -149,6 +153,10 @@ fn main() {
             title: "Explicit null payload value".to_string(),
             severity: "MEDIUM".to_string(),
             scenario: "Client sends discount_rate: null instead of omitting the key.".to_string(),
+            context: "Legacy mobile clients serialize cleared optional fields as null.".to_string(),
+            example: "{\"discount_rate\": null}".to_string(),
+            expected_behavior: "Returns 422 Unprocessable Entity with field error.".to_string(),
+            references: vec!["src/orders/dto.rs:18".to_string()],
             mitigation: "Custom serde deserializer distinguishes missing vs explicit null if needed; rejected with 422 today.".to_string(),
             status: "mitigated".to_string(),
             resolution_note: "Documented in OpenAPI contract.".to_string(),
@@ -382,6 +390,8 @@ diff --git a/src/orders/service.rs b/src/orders/service.rs
         dossier_sha: &sha,
         approval: Some(&approval),
         config_project_name: "orders-platform",
+        lang: jujilin::i18n::Lang::En,
+        theme: jujilin::i18n::ThemeMode::Auto,
     });
 
     let report_path = out_dir.join("sample-report.html");

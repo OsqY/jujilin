@@ -3,8 +3,11 @@ use std::fmt::Write as _;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::config::RoutingConfig;
 use crate::db::LiveDbReport;
 use crate::diff::{DiffBundle, LineKind};
+use crate::i18n::{Lang, detect_lang_from_text};
+use crate::routing;
 use crate::scanner::BlastRadiusReport;
 use crate::state::{Dossier, Scope};
 use crate::verify::{SnapshotDiff, VerificationRecord};
@@ -81,10 +84,40 @@ pub fn build_blind_audit_brief(
     verification: Option<&VerificationRecord>,
     snapshots: &[SnapshotDiff],
 ) -> String {
+    let sample = format!("{} {}", scope.title, dossier.problem.description);
+    let lang = Lang::parse(&dossier.language).unwrap_or_else(|| detect_lang_from_text(&sample));
+    build_blind_audit_brief_with_options(
+        scope,
+        dossier,
+        diffs,
+        blast,
+        live_db,
+        verification,
+        snapshots,
+        lang,
+        &RoutingConfig::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_blind_audit_brief_with_options(
+    scope: &Scope,
+    dossier: &Dossier,
+    diffs: &DiffBundle,
+    blast: Option<&BlastRadiusReport>,
+    live_db: Option<&LiveDbReport>,
+    verification: Option<&VerificationRecord>,
+    snapshots: &[SnapshotDiff],
+    lang: Lang,
+    routing_cfg: &RoutingConfig,
+) -> String {
+    let s = lang.strings();
     let mut out = String::with_capacity(8192);
-    let _ = writeln!(out, "# Blind Independent Audit Brief: `{}`", scope.task_id);
+    let _ = writeln!(out, "# {}: `{}`", s.blind_title, scope.task_id);
     let _ = writeln!(out);
-    let _ = writeln!(out, "## Anti-Bias Isolation Protocol");
+    let advice = routing::recommend_for_blind_audit(routing_cfg, lang);
+    out.push_str(&routing::render_delegation_markdown(&advice, lang));
+    let _ = writeln!(out, "## {}", s.blind_protocol);
     let _ = writeln!(
         out,
         "1. **Do NOT read** `.jujilin/runs/{}/dossier.json` or any prior agent chat summary before forming your verdict.",
@@ -183,10 +216,10 @@ pub fn build_blind_audit_brief(
             let _ = writeln!(out, "- [{}] `{}:{}` (`{}`) — `{}`", m.repo, m.path, m.line, m.symbol, m.snippet);
         }
         for f in b.sql_findings.iter().take(30) {
-            let _ = writeln!(out, "- **[SQL:{}]** [{}] `{}:{}` — `{}`", f.kind.to_ascii_uppercase(), f.repo, f.path, f.line, f.snippet);
+            let _ = writeln!(out, "- **[{}]** [{}] `{}:{}` — `{}`", lang.finding_kind_label(&f.kind), f.repo, f.path, f.line, f.snippet);
         }
         for f in b.contract_findings.iter().take(30) {
-            let _ = writeln!(out, "- **[CONTRACT:{}]** [{}] `{}:{}` — `{}`", f.kind.to_ascii_uppercase(), f.repo, f.path, f.line, f.snippet);
+            let _ = writeln!(out, "- **[{}]** [{}] `{}:{}` — `{}`", lang.finding_kind_label(&f.kind), f.repo, f.path, f.line, f.snippet);
         }
         for e in b.call_graph.iter().take(30) {
             let _ = writeln!(out, "- **[HOP {}]** `{}` -> `{}` (`{}` `{}:{}`)", e.hop, e.caller_symbol, e.callee_symbol, e.caller_repo, e.caller_file, e.caller_line);
@@ -200,7 +233,7 @@ pub fn build_blind_audit_brief(
     {
         let _ = writeln!(out, "## 4. Live Database Objects ({})", db.objects.len());
         for obj in db.objects.iter().take(30) {
-            let _ = writeln!(out, "- **[{}]** `{}.{}` ({}): `{}`", obj.kind.to_ascii_uppercase(), obj.database, obj.name, obj.engine, obj.definition.replace('\n', " "));
+            let _ = writeln!(out, "- **[{}]** `{}.{}` ({}): `{}`", lang.finding_kind_label(&obj.kind), obj.database, obj.name, obj.engine, obj.definition.replace('\n', " "));
         }
         let _ = writeln!(out);
     }
@@ -250,14 +283,40 @@ pub fn build_handoff_doc(
     verification: Option<&VerificationRecord>,
     audit: Option<&AuditReport>,
 ) -> String {
+    let sample = format!("{} {}", scope.title, dossier.problem.description);
+    let lang = Lang::parse(&dossier.language).unwrap_or_else(|| detect_lang_from_text(&sample));
+    build_handoff_doc_with_options(
+        scope,
+        dossier,
+        diffs,
+        verification,
+        audit,
+        lang,
+        &RoutingConfig::default(),
+    )
+}
+
+pub fn build_handoff_doc_with_options(
+    scope: &Scope,
+    dossier: &Dossier,
+    diffs: &DiffBundle,
+    verification: Option<&VerificationRecord>,
+    audit: Option<&AuditReport>,
+    lang: Lang,
+    routing_cfg: &RoutingConfig,
+) -> String {
+    let s = lang.strings();
     let mut out = String::with_capacity(4096);
-    let _ = writeln!(out, "# Handoff Pack: `{}` — {}", scope.task_id, scope.title);
+    let _ = writeln!(out, "# {}: `{}` — {}", s.handoff_title, scope.task_id, scope.title);
     let _ = writeln!(out);
-    let _ = writeln!(out, "- **Stage:** `{}`", dossier.stage);
-    let _ = writeln!(out, "- **Risk:** `{}`", dossier.risk_level);
+    let advice = routing::recommend_for_handoff(scope, dossier, diffs, routing_cfg, lang);
+    out.push_str(&routing::render_delegation_markdown(&advice, lang));
+    let _ = writeln!(out, "- **{}** `{}`", s.kpi_stage_prefix, lang.stage_label(&dossier.stage));
+    let _ = writeln!(out, "- **{}:** `{}`", s.th_risk, lang.risk_label(&dossier.risk_level));
     let _ = writeln!(
         out,
-        "- **Diff Footprint:** {} file(s) (+{} / -{})",
+        "- **{}:** {} (+{} / -{})",
+        s.kpi_diff_footprint,
         diffs.files.len(),
         diffs.total_additions,
         diffs.total_deletions
@@ -265,7 +324,8 @@ pub fn build_handoff_doc(
     let ext_checked = dossier.external_impacts.iter().filter(|e| e.checked).count();
     let _ = writeln!(
         out,
-        "- **External Projects Checked:** {} / {}",
+        "- **{}:** {} / {}",
+        s.kpi_external,
         ext_checked,
         scope.external_projects.len()
     );
@@ -274,24 +334,29 @@ pub fn build_handoff_doc(
         .iter()
         .filter(|e| e.status == "needs_human_check")
         .count();
-    let _ = writeln!(out, "- **Edge Cases Needing Check:** {open_ec}");
+    let _ = writeln!(out, "- **{}:** {open_ec} {}", s.kpi_edge_cases, s.kpi_need_check);
     if let Some(v) = verification {
         let _ = writeln!(
             out,
-            "- **Verification:** {} (stale: {})",
-            if v.all_passed { "PASSED" } else { "FAILED" },
+            "- **{}:** {} ({}: {})",
+            s.kpi_verification,
+            if v.all_passed { s.exit_ok } else { s.failed_label },
+            s.stale_label,
             v.diff_sha256 != diffs.diff_sha256
         );
     }
     if let Some(a) = audit {
         let _ = writeln!(
             out,
-            "- **Independent Audit:** {} by {} ({})",
-            a.verdict, a.reviewer, a.mode
+            "- **{}:** {} — {} ({})",
+            s.ch_audit,
+            lang.verdict_label(&a.verdict),
+            a.reviewer,
+            lang.audit_mode_label(&a.mode)
         );
     }
     let _ = writeln!(out);
-    let _ = writeln!(out, "## Next Recommended Command");
+    let _ = writeln!(out, "## {}", s.handoff_next_cmd);
     let _ = writeln!(out, "```bash");
     if audit.is_none() && !diffs.files.is_empty() {
         let _ = writeln!(out, "jujilin audit brief --run {}", scope.task_id);

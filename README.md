@@ -199,6 +199,14 @@ jujilin audit record --verdict PASS|CONCERNS|REJECT --reviewer fresh-agent \
 jujilin handoff
 ```
 
+## Localization, Dark Theme & Model/Effort Delegation
+
+- **Conversation language (`--lang` / `language:`):** HTML verification books, the archive portal, and Markdown briefs auto-detect the conversation language from `dossier.json`/`scope.json` (or honor `language: "es"|"en"|"pt"|"fr"|"de"` and `--lang <code>`). All internal tokens (`needs_human_check`, `stored_proc`, `write_update`, `pre-edit`, etc.) are converted to natural human-readable labels.
+- **Dark theme (`--theme auto|dark|light` / `branding.theme`):** Reports and the portal automatically respect OS `prefers-color-scheme: dark` with zero white flash, set native `color-scheme`, and persist manual toggle choices in `localStorage`.
+- **Model/effort delegation (`routing:`):** Every `jujilin brief`, `audit brief`, and `handoff` includes a **Recommended Model & Effort Delegation** section:
+  - **Low model / Low effort** for tightly scoped subtasks with exact `file:line` context.
+  - **High model / High effort** for open-ended / no-context bugfixes, root-cause discovery, large multi-repo scopes, and blind audits.
+
 ## Interactive TUI (Vim Mode)
 
 Launch the live terminal control panel to monitor runs, hook gates, blast-radius scans, DB objects, verification status, and approve changes directly with Vim keybindings:
@@ -230,6 +238,7 @@ Ex-commands: `:q`/`:quit`, `:use [id]`, `:approve [note]`, `:render [pre|final]`
 
 | Command | Purpose |
 | :--- | :--- |
+| `jujilin update [--check] [--workspace-only] [--binary-only] [--force-docs]` | Non-destructively upgrade workspace hooks/skills/config and/or update the CLI binary |
 | `jujilin tui [--dir <path>]` | Launch the live interactive TUI control panel with Vim mode |
 | `jujilin setup [--adapter antigravity\|claude\|all] [--local-only] [--force]` | Scaffold config, hooks, skill, and `AGENTS.md`/`CLAUDE.md` |
 | `jujilin git sync \| status` | Apply or inspect `.gitignore` and local-only `.git/info/exclude` rules |

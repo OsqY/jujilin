@@ -24,12 +24,30 @@ strict_gate: false
 # When true, approved edits are locked strictly to `dossier.proposed_fix.files_to_modify`.
 enforce_planned_files: false
 
+# Conversation/report language: "auto" (detects from dossier/scope), "en", "es", "pt", "fr", "de".
+language: "auto"
+
+# Model tier & reasoning effort delegation policy for subagents:
+# - scoped_subtask: use low model / low effort when clear context & file:line brief are provided.
+# - no_context_discovery: use high model / high effort for open-ended bugfixes or blind audits.
+routing:
+  scoped_subtask:
+    model_tier: "low"
+    effort: "low"
+  complex_synthesis:
+    model_tier: "medium"
+    effort: "medium"
+  no_context_discovery:
+    model_tier: "high"
+    effort: "high"
+
 # Optional HTML report branding. Omit or leave commented out for the default neutral theme.
 # branding:
 #   company_name: "Acme Corp"
 #   logo: "assets/logo.png"        # PNG/JPEG/WebP/GIF/SVG (auto-extracts WCAG-safe colors!)
 #   favicon: "assets/favicon.ico"  # Optional; defaults to logo if omitted
 #   palette_mode: "auto"           # "auto" or "manual"
+#   theme: "auto"                  # "auto" (OS prefers-color-scheme), "dark", or "light"
 #   colors:
 #     primary: "#2563eb"
 #     accent: "#0ea5e9"
@@ -88,7 +106,7 @@ const LOCAL_ONLY_GIT_BLOCK: &str = r#"git:
     - "CLAUDE.md"
 "#;
 
-const STARTER_HOOKS_JSON: &str = r#"{
+pub(crate) const STARTER_HOOKS_JSON: &str = r#"{
   "jujilin-gate": {
     "PreToolUse": [
       {
@@ -113,7 +131,7 @@ const STARTER_HOOKS_JSON: &str = r#"{
 }
 "#;
 
-const CLAUDE_SETTINGS_JSON: &str = r#"{
+pub(crate) const CLAUDE_SETTINGS_JSON: &str = r#"{
   "hooks": {
     "PreToolUse": [
       {
@@ -140,7 +158,7 @@ const CLAUDE_SETTINGS_JSON: &str = r#"{
 }
 "#;
 
-const STARTER_SKILL_MD: &str = r#"---
+pub(crate) const STARTER_SKILL_MD: &str = r#"---
 name: jujilin-verify
 description: >-
   Mandatory pre-edit investigation, cross-project impact check, live DB introspection,
@@ -177,6 +195,7 @@ Follow these steps strictly for every non-trivial bug fix or feature request:
 
 3. **Populate `dossier.json` atomically with `jujilin record`, validate, and render:**
    - Use `jujilin record problem|step|diagnostic|impact|edge-case|fix` so subagents never clobber `dossier.json`.
+   - For every edge case, always include **how/where it happens** (`--context`), a **concrete input/payload/SQL row example** (`--example`), **expected behavior** (`--expected`), and **exact `file:line` references** (`--ref`).
    - Run:
      ```bash
      jujilin validate --stage pre-edit
@@ -205,16 +224,23 @@ Follow these steps strictly for every non-trivial bug fix or feature request:
    jujilin audit record --verdict PASS|CONCERNS|REJECT --reviewer fresh-agent --summary "..."
    jujilin cache status              # inspect local incremental scan & DB TTL caches
    ```
+
+6. **Conversation Language & Model/Effort Delegation Policy:**
+   - **Language:** Write all dossier text, edge cases, diagnostics, and audit summaries in the **user's conversation language**, and pass `--lang <es|en|pt|fr|de|auto>` (or set `language` in `jujilin.yaml`) so HTML books and Markdown briefs use matching localized, human-readable labels.
+   - **Model/Effort Routing:** Follow the `Recommended Model & Effort Delegation` section emitted in every `jujilin brief`, `audit brief`, and `handoff`:
+     - **Low model / Low effort:** Use when delegating tightly scoped subtasks with strong context, clear instructions, and exact `file:line` pointers from a brief.
+     - **High model / High effort:** Use for open-ended / no-context bugfixes, root-cause discovery, large multi-repo synthesis, and blind adversarial audits.
 "#;
 
-const STARTER_AGENTS_MD: &str = r#"# Project Verification Rules (jujilin)
+pub(crate) const STARTER_AGENTS_MD: &str = r#"# Project Verification Rules (jujilin)
 
 Before editing source code (via file tools or mutating shell commands) for any bug fix or feature:
-1. Initialize a run with `jujilin init` (passing `--external-repo` for any intervening external project).
+1. Initialize a run with `jujilin init` (passing `--external-repo` for any intervening external project and `--lang` to match the conversation language).
 2. Run `jujilin scan`, optional `jujilin db inspect`, and `jujilin brief --all` to isolate per-repo blast-radius, stored procedures, triggers, call-graph, and contract findings.
-3. Fill `.jujilin/runs/<id>/dossier.json`, run `jujilin validate --stage pre-edit`, and `jujilin render --stage pre-edit`.
-4. Do not modify source files until the user approves the rendered HTML book via `jujilin approve`.
-5. After editing, run `jujilin verify`, update `dossier.json` to `stage: "final"`, and run `jujilin render --stage final`.
+3. Delegate tightly scoped briefs with exact context to **low-tier / low-effort** subagents; keep open-ended / no-context bugfixes, root-cause discovery, and blind audits on **high-tier / high-effort** models.
+4. Fill `.jujilin/runs/<id>/dossier.json` in the user's conversation language, run `jujilin validate --stage pre-edit`, and `jujilin render --stage pre-edit`.
+5. Do not modify source files until the user approves the rendered HTML book via `jujilin approve`.
+6. After editing, run `jujilin verify`, update `dossier.json` to `stage: "final"`, and run `jujilin render --stage final`.
 "#;
 
 fn write_file_if_allowed(path: &Path, content: &str, force: bool, report: &mut SetupReport) -> Result<()> {
@@ -282,6 +308,13 @@ pub fn run_setup(
         };
         let _ = git_policy::sync_git_policy(root, &policy)?;
     }
+
+    let adapters = match adapter {
+        AdapterKind::Antigravity => vec!["antigravity".to_string()],
+        AdapterKind::Claude => vec!["claude".to_string()],
+        AdapterKind::All => vec!["antigravity".to_string(), "claude".to_string()],
+    };
+    let _ = crate::updater::write_setup_meta(root, adapters);
 
     Ok(report)
 }

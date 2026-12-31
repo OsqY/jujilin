@@ -6,15 +6,28 @@ use std::process::Command;
 use anyhow::{Context, Result};
 
 use crate::branding::ResolvedBranding;
+use crate::i18n::{Lang, ThemeMode};
 use crate::renderer::escape_html;
 use crate::state::{self, Approval, Dossier, RenderMeta, Scope, compute_run_hash};
 
-/// Compile a self-contained offline multi-run archive portal (`.jujilin/index.html`).
+/// Compile a self-contained offline multi-run archive portal (`.jujilin/index.html`) using default English + auto theme.
 pub fn render_portal_html(
     root: &Path,
     branding: &ResolvedBranding,
     project_name: &str,
 ) -> Result<String> {
+    render_portal_html_with_options(root, branding, project_name, Lang::En, ThemeMode::Auto)
+}
+
+/// Compile a localized, theme-aware offline multi-run archive portal (`.jujilin/index.html`).
+pub fn render_portal_html_with_options(
+    root: &Path,
+    branding: &ResolvedBranding,
+    project_name: &str,
+    lang: Lang,
+    theme: ThemeMode,
+) -> Result<String> {
+    let s = lang.strings();
     let ids = state::list_runs(root)?;
     let brand_display = branding
         .company_name
@@ -99,9 +112,18 @@ pub fn render_portal_html(
 
     let mut out = String::with_capacity(16 * 1024);
     let _ = writeln!(out, "<!DOCTYPE html>");
-    let _ = writeln!(out, r#"<html lang="en" data-theme="light"><head>"#);
+    let _ = writeln!(
+        out,
+        r#"<html lang="{}" data-theme="{}" data-default-theme="{}"><head>"#,
+        lang.html_lang(),
+        theme.initial_html_theme(),
+        theme.as_attr()
+    );
     let _ = writeln!(out, r#"<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">"#);
-    let _ = writeln!(out, "<title>Verification Archive — {}</title>", escape_html(brand_display));
+    let _ = writeln!(out, "<title>{} — {}</title>", escape_html(s.portal_title), escape_html(brand_display));
+    out.push_str(
+        r#"<script>(function(){try{var r=document.documentElement,s=localStorage.getItem('jujilin-theme'),d=r.getAttribute('data-default-theme')||'auto';if(s==='dark'||s==='light'){r.setAttribute('data-theme',s);}else if(d==='dark'||d==='light'){r.setAttribute('data-theme',d);}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){r.setAttribute('data-theme','dark');}}catch(_){}})();</script>"#,
+    );
     if let Some(fav) = &branding.favicon_data_uri {
         let _ = writeln!(out, r#"<link rel="icon" href="{fav}">"#);
     }
@@ -109,36 +131,16 @@ pub fn render_portal_html(
         out,
         "<style>
 :root {{
+  color-scheme: light;
   --primary: {}; --accent: {}; --accent-text: {}; --on-primary: {};
   --bg: {}; --surface: {}; --text: {}; --muted: #475569; --border: #e2e8f0;
   --soft: {};
 }}
 :root[data-theme=\"dark\"] {{
+  color-scheme: dark;
   --bg: {}; --surface: {}; --text: {}; --muted: #94a3b8; --border: #263348;
   --accent-text: {}; --soft: {};
-}}
-* {{ box-sizing: border-box; }}
-body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }}
-.topbar {{ border-top: 4px solid var(--primary); border-bottom: 1px solid var(--border); background: var(--surface); padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }}
-.brand {{ display: flex; align-items: center; gap: 12px; }}
-.logo {{ max-height: 34px; border-radius: 6px; }}
-.wrap {{ max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }}
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }}
-.kpi {{ background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }}
-.kpi-lbl {{ font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; }}
-.kpi-val {{ font-size: 1.5rem; font-weight: 800; margin-top: 4px; }}
-.controls {{ display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }}
-input {{ flex: 1 1 240px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 8px 12px; }}
-.btn {{ border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 6px 12px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 0.82rem; }}
-.btn:hover {{ border-color: var(--primary); }}
-.btn-primary {{ background: var(--primary); color: var(--on-primary); border-color: var(--primary); }}
-.card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow-x: auto; }}
-table {{ width: 100%; border-collapse: collapse; font-size: 0.88rem; }}
-th, td {{ text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); }}
-th {{ font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }}
-.badge {{ display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: var(--soft); color: var(--accent-text); }}
-.links {{ display: flex; gap: 6px; flex-wrap: wrap; }}
-</style></head><body>",
+}}",
         branding.primary,
         branding.accent,
         branding.primary_text_light,
@@ -153,6 +155,31 @@ th {{ font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; col
         branding.primary_text_dark,
         branding.primary_soft_dark
     );
+    out.push_str(
+        r#"
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+.topbar { border-top: 4px solid var(--primary); border-bottom: 1px solid var(--border); background: var(--surface); padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.logo { max-height: 34px; border-radius: 6px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.kpi-lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; }
+.kpi-val { font-size: 1.5rem; font-weight: 800; margin-top: 4px; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+input { flex: 1 1 240px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 8px 12px; }
+.btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 6px 12px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 0.82rem; }
+.btn:hover { border-color: var(--primary); }
+.btn-primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); }
+th { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: var(--soft); color: var(--accent-text); }
+.links { display: flex; gap: 6px; flex-wrap: wrap; }
+</style></head><body>"#,
+    );
 
     let _ = writeln!(out, r#"<header class="topbar"><div class="brand">"#);
     if let Some(logo) = &branding.logo_data_uri {
@@ -160,32 +187,53 @@ th {{ font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; col
     }
     let _ = writeln!(
         out,
-        r#"<div><div style="font-size:0.74rem;font-weight:700;color:var(--accent-text);text-transform:uppercase;">{}</div><h1 style="margin:0;font-size:1.15rem;">jujilin Verification Archive</h1></div></div><button id="t" class="btn" type="button">Dark Mode</button></header>"#,
-        escape_html(brand_display)
+        r#"<div><div style="font-size:0.74rem;font-weight:700;color:var(--accent-text);text-transform:uppercase;">{}</div><h1 style="margin:0;font-size:1.15rem;">{}</h1></div></div><button id="t" class="btn" type="button" data-label-dark="{}" data-label-light="{}">{}</button></header>"#,
+        escape_html(brand_display),
+        escape_html(s.portal_title),
+        escape_html(s.dark_mode),
+        escape_html(s.light_mode),
+        escape_html(s.dark_mode)
     );
 
     let _ = writeln!(out, r#"<main class="wrap"><div class="kpis">"#);
-    let _ = writeln!(out, r#"<div class="kpi"><div class="kpi-lbl">Total Runs</div><div class="kpi-val">{}</div></div>"#, rows.len());
-    let _ = writeln!(out, r#"<div class="kpi"><div class="kpi-lbl">Approved</div><div class="kpi-val">{approved_n}</div></div>"#);
-    let _ = writeln!(out, r#"<div class="kpi"><div class="kpi-lbl">Pending / Stale</div><div class="kpi-val">{pending_n}</div></div>"#);
-    let _ = writeln!(out, r#"<div class="kpi"><div class="kpi-lbl">High / Critical</div><div class="kpi-val">{high_crit_n}</div></div>"#);
+    let _ = writeln!(out, r#"<div class="kpi"><div class="kpi-lbl">{}</div><div class="kpi-val">{}</div></div>"#, escape_html(s.portal_total_runs), rows.len());
+    let _ = writeln!(out, r#"<div class="kpi"><div class="kpi-lbl">{}</div><div class="kpi-val">{approved_n}</div></div>"#, escape_html(s.portal_approved));
+    let _ = writeln!(out, r#"<div class="kpi"><div class="kpi-lbl">{}</div><div class="kpi-val">{pending_n}</div></div>"#, escape_html(s.portal_pending_stale));
+    let _ = writeln!(out, r#"<div class="kpi"><div class="kpi-lbl">{}</div><div class="kpi-val">{high_crit_n}</div></div>"#, escape_html(s.portal_high_critical));
     let _ = writeln!(out, "</div>");
 
-    let _ = writeln!(out, r#"<div class="controls"><input id="q" type="search" placeholder="Search task ID, title, stage, or risk..."></div>"#);
-    let _ = writeln!(out, r#"<div class="card"><table><thead><tr><th>Task</th><th>Stage</th><th>Risk</th><th>Approval</th><th>Ext Repos</th><th>Reports</th></tr></thead><tbody>"#);
+    let _ = writeln!(
+        out,
+        r#"<div class="controls"><input id="q" type="search" placeholder="{}"></div>"#,
+        escape_html(s.portal_search_placeholder)
+    );
+    let _ = writeln!(
+        out,
+        r#"<div class="card"><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+        escape_html(s.portal_th_task),
+        escape_html(s.portal_th_stage),
+        escape_html(s.portal_th_risk),
+        escape_html(s.portal_th_approval),
+        escape_html(s.portal_th_ext_repos),
+        escape_html(s.portal_th_reports)
+    );
     if rows.is_empty() {
-        let _ = writeln!(out, r#"<tr><td colspan="6" style="color:var(--muted);">No runs recorded yet. Start with <code>jujilin init</code>.</td></tr>"#);
+        let _ = writeln!(
+            out,
+            r#"<tr><td colspan="6" style="color:var(--muted);">{} <code>jujilin init</code>.</td></tr>"#,
+            escape_html(s.portal_empty)
+        );
     } else {
         for r in &rows {
             let pre_btn = r
                 .pre_href
                 .as_ref()
-                .map(|h| format!(r#"<a class="btn" href="{h}">Pre-Edit Book</a>"#))
+                .map(|h| format!(r#"<a class="btn" href="{h}">{}</a>"#, escape_html(s.portal_pre_edit_btn)))
                 .unwrap_or_default();
             let fin_btn = r
                 .final_href
                 .as_ref()
-                .map(|h| format!(r#"<a class="btn btn-primary" href="{h}">Final Book</a>"#))
+                .map(|h| format!(r#"<a class="btn btn-primary" href="{h}">{}</a>"#, escape_html(s.portal_final_btn)))
                 .unwrap_or_default();
             let _ = writeln!(
                 out,
@@ -193,9 +241,9 @@ th {{ font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; col
                 escape_html(&r.task_id),
                 escape_html(&r.title),
                 escape_html(&r.created_at),
-                escape_html(&r.stage),
-                escape_html(&r.risk),
-                escape_html(&r.approval),
+                escape_html(&lang.stage_label(&r.stage)),
+                escape_html(&lang.risk_label(&r.risk)),
+                escape_html(lang.approval_status_label(&r.approval)),
                 r.ext_count
             );
         }
@@ -204,7 +252,10 @@ th {{ font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; col
     out.push_str(
         r#"<script>
 const t=document.getElementById('t'),r=document.documentElement;
-t.onclick=()=>{const n=r.dataset.theme==='dark'?'light':'dark';r.dataset.theme=n;t.textContent=n==='dark'?'Light Mode':'Dark Mode';};
+const dl=t.dataset.labelDark||'Dark Mode',ll=t.dataset.labelLight||'Light Mode';
+const sync=()=>{t.textContent=r.dataset.theme==='dark'?ll:dl;};
+sync();
+t.onclick=()=>{const n=r.dataset.theme==='dark'?'light':'dark';r.dataset.theme=n;try{localStorage.setItem('jujilin-theme',n);}catch(_){}sync();};
 document.getElementById('q').oninput=(e)=>{const q=e.target.value.toLowerCase();document.querySelectorAll('[data-row]').forEach(tr=>{tr.style.display=!q||tr.textContent.toLowerCase().includes(q)?'':'none';});};
 </script></body></html>
 "#,

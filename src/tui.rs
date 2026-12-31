@@ -24,6 +24,7 @@ use crate::cli::Stage;
 use crate::config::{CONFIG_FILENAME, JujilinConfig};
 use crate::db::LiveDbReport;
 use crate::diff;
+use crate::i18n;
 use crate::portal;
 use crate::renderer;
 use crate::scanner::{self, BlastRadiusReport};
@@ -31,6 +32,7 @@ use crate::schema;
 use crate::state::{
     self, Approval, Dossier, RenderMeta, Scope, compute_run_hash,
 };
+use crate::updater::{self, WorkspaceSyncStatus};
 use crate::verify::{self, SnapshotDiff, VerificationRecord};
 
 const AUTO_REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
@@ -116,6 +118,7 @@ pub enum InputMode {
     Command,
     Help,
     ConfirmApprove,
+    ConfirmUpdate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +185,7 @@ pub struct AppState {
     search_query: String,
     cmd_input: String,
     status_msg: String,
+    workspace_status: WorkspaceSyncStatus,
     should_quit: bool,
 }
 
@@ -202,6 +206,7 @@ impl AppState {
             search_query: String::new(),
             cmd_input: String::new(),
             status_msg: "Ready — press ? for Vim help, : for commands, q to quit".to_string(),
+            workspace_status: WorkspaceSyncStatus::default(),
             should_quit: false,
         };
         app.reload()?;
@@ -213,6 +218,7 @@ impl AppState {
 
         self.config = JujilinConfig::load_optional(&self.root)?;
         self.active_run = state::read_active_run(&self.root)?;
+        self.workspace_status = updater::check_workspace_status(&self.root);
 
         let ids = state::list_runs(&self.root)?;
         let mut snapshots = Vec::with_capacity(ids.len());
@@ -359,6 +365,10 @@ impl AppState {
         self.active_run.as_deref()
     }
 
+    pub fn workspace_status(&self) -> &WorkspaceSyncStatus {
+        &self.workspace_status
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) {
         // Windows crossterm emits Press + Release events; ignore non-Press to avoid double-firing.
         if key.kind != KeyEventKind::Press {
@@ -371,6 +381,7 @@ impl AppState {
             InputMode::Command => self.handle_command_key(key),
             InputMode::Help => self.handle_help_key(key),
             InputMode::ConfirmApprove => self.handle_confirm_approve_key(key),
+            InputMode::ConfirmUpdate => self.handle_confirm_update_key(key),
         }
     }
 
@@ -495,6 +506,13 @@ impl AppState {
             KeyCode::Char('s') => self.action_scan(),
             KeyCode::Char('v') => self.action_verify(),
             KeyCode::Char('b') => self.action_blind_audit_brief(),
+            KeyCode::Char('u') => {
+                if self.workspace_status.configured {
+                    self.mode = InputMode::ConfirmUpdate;
+                } else {
+                    self.status_msg = "Workspace not configured yet (run `jujilin setup`).".to_string();
+                }
+            }
             KeyCode::Char('r') => match self.reload() {
                 Ok(()) => self.status_msg = "Reloaded state from disk.".to_string(),
                 Err(e) => self.status_msg = format!("Reload failed: {e:#}"),
@@ -580,6 +598,20 @@ impl AppState {
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
                 self.mode = InputMode::Normal;
                 self.status_msg = "Approval cancelled.".to_string();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_confirm_update_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                self.mode = InputMode::Normal;
+                self.action_update_hooks();
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                self.mode = InputMode::Normal;
+                self.status_msg = "Workspace update cancelled.".to_string();
             }
             _ => {}
         }
@@ -676,6 +708,26 @@ impl AppState {
             "scan" => self.action_scan(),
             "verify" => self.action_verify(),
             "audit" => self.action_blind_audit_brief(),
+            "u" | "update" | "update-hooks" => self.action_update_hooks(),
+            "check-update" => match updater::check_latest_release() {
+                Ok(rc) if rc.update_available => {
+                    self.status_msg = format!(
+                        "Update available: v{} -> {} (:update-binary)",
+                        rc.current_version, rc.latest_version
+                    );
+                }
+                Ok(rc) => {
+                    self.status_msg = format!(
+                        "CLI up to date (v{}, latest {}).",
+                        rc.current_version, rc.latest_version
+                    );
+                }
+                Err(e) => self.status_msg = format!("Update check failed: {e:#}"),
+            },
+            "update-binary" => match updater::update_binary_from_github() {
+                Ok(msg) => self.status_msg = msg,
+                Err(e) => self.status_msg = format!("Binary update failed: {e:#}"),
+            },
             "strict" => match toggle_bool_yaml_key(&self.root, "strict_gate") {
                 Ok(val) => {
                     let _ = self.reload();
@@ -760,6 +812,14 @@ impl AppState {
             None,
         )?;
         let diffs = diff::collect_diffs(&run.scope)?;
+        let sample = format!("{} {}", run.scope.title, run.dossier.problem.description);
+        let lang = i18n::resolve_lang(
+            None,
+            Some(&run.dossier.language),
+            Some(&self.config.language),
+            &sample,
+        );
+        let theme = i18n::resolve_theme(None, self.config.branding.as_ref());
         let html = renderer::render_html(&renderer::RenderContext {
             scope: &run.scope,
             dossier: &run.dossier,
@@ -773,6 +833,8 @@ impl AppState {
             dossier_sha: &run.hash,
             approval: run.approval.as_ref(),
             config_project_name: &self.config.display_project_name(&self.root),
+            lang,
+            theme,
         });
         let out_path = match stage {
             Stage::PreEdit => rdir.join("01-pre-edit-review.html"),
@@ -849,7 +911,15 @@ impl AppState {
             }
         };
         let project_name = self.config.display_project_name(&self.root);
-        let html = match portal::render_portal_html(&self.root, &resolved_branding, &project_name) {
+        let lang = i18n::resolve_lang(None, None, Some(&self.config.language), &project_name);
+        let theme = i18n::resolve_theme(None, self.config.branding.as_ref());
+        let html = match portal::render_portal_html_with_options(
+            &self.root,
+            &resolved_branding,
+            &project_name,
+            lang,
+            theme,
+        ) {
             Ok(h) => h,
             Err(e) => {
                 self.status_msg = format!("Portal render failed: {e:#}");
@@ -956,6 +1026,21 @@ impl AppState {
             Err(e) => self.status_msg = format!("Failed to write brief: {e:#}"),
         }
     }
+
+    fn action_update_hooks(&mut self) {
+        match updater::upgrade_workspace(&self.root, false) {
+            Ok(rep) => {
+                let _ = self.reload();
+                self.status_msg = format!(
+                    "Upgraded workspace to v{} ({} updated, {} preserved)",
+                    env!("CARGO_PKG_VERSION"),
+                    rep.updated_files.len(),
+                    rep.preserved_files.len()
+                );
+            }
+            Err(e) => self.status_msg = format!("Workspace update failed: {e:#}"),
+        }
+    }
 }
 
 /// Toggle a top-level boolean key (`strict_gate` or `enforce_planned_files`) in `jujilin.yaml`
@@ -1037,6 +1122,7 @@ fn draw_ui(f: &mut Frame, app: &AppState) {
     match app.mode {
         InputMode::Help => draw_help_overlay(f),
         InputMode::ConfirmApprove => draw_confirm_approve_overlay(f, app),
+        InputMode::ConfirmUpdate => draw_confirm_update_overlay(f, app),
         _ => {}
     }
 }
@@ -1082,6 +1168,16 @@ fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
         spans.push(Span::styled(
             " | no runs found ",
             Style::default().fg(Color::DarkGray),
+        ));
+    }
+    if app.workspace_status.needs_update {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            " UPDATE HOOKS ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
         ));
     }
 
@@ -1386,15 +1482,30 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
             )));
             lines.push(Line::from(""));
             for ec in &run.dossier.edge_cases {
+                let sample = format!("{} {}", run.scope.title, run.dossier.problem.description);
+                let lang = i18n::resolve_lang(None, Some(&run.dossier.language), None, &sample);
+                let status_human = lang.edge_status_label(&ec.status);
                 lines.push(Line::from(vec![
                     Span::styled(
-                        format!("{} [{}] ({}) ", ec.id, ec.severity, ec.status),
+                        format!("{} [{}] ({}) ", ec.id, lang.risk_label(&ec.severity), status_human),
                         Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
                     ),
                     Span::raw(ec.title.clone()),
                 ]));
                 if !ec.scenario.is_empty() {
                     lines.push(Line::from(format!("  scenario:   {}", ec.scenario)));
+                }
+                if !ec.context.is_empty() {
+                    lines.push(Line::from(format!("  context:    {}", ec.context)));
+                }
+                if !ec.example.is_empty() {
+                    lines.push(Line::from(format!("  example:    {}", ec.example)));
+                }
+                if !ec.expected_behavior.is_empty() {
+                    lines.push(Line::from(format!("  expected:   {}", ec.expected_behavior)));
+                }
+                if !ec.references.is_empty() {
+                    lines.push(Line::from(format!("  refs:       {}", ec.references.join(", "))));
                 }
                 if !ec.mitigation.is_empty() {
                     lines.push(Line::from(format!("  mitigation: {}", ec.mitigation)));
@@ -1497,7 +1608,7 @@ fn draw_footer(f: &mut Frame, app: &AppState, area: Rect) {
         InputMode::Normal => (
             " NORMAL ",
             Color::Cyan,
-            " j/k:move  h/l:tab  1-6:jump  /:filter  ::cmd  a:approve  o:html  s:scan  v:verify  ?:help  q:quit",
+            " j/k:move  h/l:tab  1-6:jump  /:filter  ::cmd  a:approve  u:update  o:html  s:scan  v:verify  ?:help  q:quit",
         ),
         InputMode::Search => (" SEARCH /", Color::Yellow, ""),
         InputMode::Command => (" COMMAND :", Color::Magenta, ""),
@@ -1506,6 +1617,11 @@ fn draw_footer(f: &mut Frame, app: &AppState, area: Rect) {
             " APPROVE? ",
             Color::Red,
             " Press y/Enter to approve, n/Esc to cancel",
+        ),
+        InputMode::ConfirmUpdate => (
+            " UPDATE? ",
+            Color::Yellow,
+            " Press y/Enter to upgrade hooks/skills/config, n/Esc to cancel",
         ),
     };
 
@@ -1572,10 +1688,11 @@ fn draw_help_overlay(f: &mut Frame) {
         Line::from("  a                  Approve selected run (with confirmation)"),
         Line::from("  o / p              Open HTML book / open archive portal"),
         Line::from("  s / v / b          Scan blast radius / verify / blind audit brief"),
-        Line::from("  r / q              Reload state / quit"),
+        Line::from("  u / r / q          Upgrade workspace hooks / reload / quit"),
         Line::from(""),
         Line::from("  Ex-commands: :q :use [id] :approve [note] :render [pre|final]"),
         Line::from("               :open [pre|final|portal] :scan :verify :audit"),
+        Line::from("               :update :update-hooks :check-update :update-binary"),
         Line::from("               :strict :lock :r :h"),
     ];
     let popup = Paragraph::new(lines)
@@ -1608,6 +1725,37 @@ fn draw_confirm_approve_overlay(f: &mut Frame, app: &AppState) {
                 .title(" Confirm Human Approval ")
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Red)),
+        )
+        .wrap(Wrap { trim: false });
+    f.render_widget(popup, area);
+}
+
+fn draw_confirm_update_overlay(f: &mut Frame, app: &AppState) {
+    let area = centered_rect(68, 42, f.area());
+    f.render_widget(Clear, area);
+    let mut lines = vec![
+        Line::from(format!(
+            "Non-destructively upgrade workspace hooks/skills/config to v{}?",
+            app.workspace_status.current_version
+        )),
+        Line::from(""),
+    ];
+    if app.workspace_status.reasons.is_empty() {
+        lines.push(Line::from("  Workspace appears up to date; re-sync anyway?"));
+    } else {
+        for r in &app.workspace_status.reasons {
+            lines.push(Line::from(format!("  • {r}")));
+        }
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from("  (Preserves custom hooks, AGENTS.md, and existing jujilin.yaml comments.)"));
+    lines.push(Line::from("  [y / Enter] Upgrade now   [n / Esc] Cancel"));
+    let popup = Paragraph::new(lines)
+        .block(
+            Block::default()
+                .title(" Upgrade Workspace Hooks ")
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Yellow)),
         )
         .wrap(Wrap { trim: false });
     f.render_widget(popup, area);

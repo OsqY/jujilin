@@ -11,18 +11,25 @@
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
   }
 
-  // ---------- Theme Toggle ----------
+  // ---------- Theme Toggle (localStorage -> data-default-theme -> OS prefers-color-scheme) ----------
   try {
     const saved = localStorage.getItem(themeKey);
+    const def = root.getAttribute('data-default-theme') || 'auto';
     if (saved === 'dark' || saved === 'light') {
       root.setAttribute('data-theme', saved);
+    } else if (def === 'dark' || def === 'light') {
+      root.setAttribute('data-theme', def);
+    } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      root.setAttribute('data-theme', 'dark');
     }
   } catch (_) {}
 
   const themeBtn = document.getElementById('theme-toggle');
   if (themeBtn) {
+    const darkLbl = themeBtn.getAttribute('data-label-dark') || 'Dark Mode';
+    const lightLbl = themeBtn.getAttribute('data-label-light') || 'Light Mode';
     const syncLabel = () => {
-      themeBtn.textContent = root.getAttribute('data-theme') === 'dark' ? 'Light Mode' : 'Dark Mode';
+      themeBtn.textContent = root.getAttribute('data-theme') === 'dark' ? lightLbl : darkLbl;
     };
     syncLabel();
     themeBtn.addEventListener('click', () => {
@@ -109,7 +116,9 @@
   function setView(mode, persist) {
     root.setAttribute('data-view', mode);
     if (viewBtn) {
-      viewBtn.textContent = mode === 'book' ? 'All Chapters' : 'Book View';
+      const allLbl = viewBtn.getAttribute('data-label-all') || 'All Chapters';
+      const bookLbl = viewBtn.getAttribute('data-label-book') || 'Book View';
+      viewBtn.textContent = mode === 'book' ? allLbl : bookLbl;
     }
     if (persist) {
       try { localStorage.setItem(viewKey, mode); } catch (_) {}
@@ -300,8 +309,10 @@
 
   const diffModeBtn = document.getElementById('diff-mode-toggle');
   if (diffModeBtn) {
+    const splitLbl = diffModeBtn.getAttribute('data-label-split') || 'Split View';
+    const unifiedLbl = diffModeBtn.getAttribute('data-label-unified') || 'Unified View';
     const syncDiffMode = () => {
-      diffModeBtn.textContent = root.getAttribute('data-diff-mode') === 'split' ? 'Unified View' : 'Split View';
+      diffModeBtn.textContent = root.getAttribute('data-diff-mode') === 'split' ? unifiedLbl : splitLbl;
     };
     syncDiffMode();
     diffModeBtn.addEventListener('click', () => {
@@ -342,11 +353,13 @@
     });
   }
   if (copyBtn && cmdEl) {
+    const origCopyLbl = copyBtn.getAttribute('data-label-copy-cmd') || copyBtn.textContent.trim();
+    const copiedLbl = copyBtn.getAttribute('data-label-copied') || 'Copied!';
     copyBtn.addEventListener('click', async () => {
       const text = cmdEl.textContent.trim();
       try {
         await navigator.clipboard.writeText(text);
-        copyBtn.textContent = 'Copied!';
+        copyBtn.textContent = copiedLbl;
       } catch (_) {
         const ta = document.createElement('textarea');
         ta.value = text;
@@ -354,9 +367,9 @@
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-        copyBtn.textContent = 'Copied!';
+        copyBtn.textContent = copiedLbl;
       }
-      setTimeout(() => { copyBtn.textContent = 'Copy Command'; }, 1500);
+      setTimeout(() => { copyBtn.textContent = origCopyLbl; }, 1500);
     });
   }
 
@@ -367,6 +380,8 @@
   }
 
   // ---------- Auto Copy Button on Code Blocks ----------
+  const codeCopyLbl = root.getAttribute('data-label-copy') || 'Copy';
+  const codeCopiedLbl = root.getAttribute('data-label-copied') || 'Copied!';
   document.querySelectorAll('pre.code-block').forEach((pre) => {
     const parent = pre.parentNode;
     if (!parent || parent.classList?.contains('code-wrap')) return;
@@ -377,12 +392,12 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'code-copy-btn';
-    btn.textContent = 'Copy';
+    btn.textContent = codeCopyLbl;
     btn.addEventListener('click', async () => {
       const txt = pre.textContent || '';
       try {
         await navigator.clipboard.writeText(txt);
-        btn.textContent = 'Copied!';
+        btn.textContent = codeCopiedLbl;
       } catch (_) {
         const ta = document.createElement('textarea');
         ta.value = txt;
@@ -390,9 +405,9 @@
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-        btn.textContent = 'Copied!';
+        btn.textContent = codeCopiedLbl;
       }
-      setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+      setTimeout(() => { btn.textContent = codeCopyLbl; }, 1400);
     });
     wrap.appendChild(btn);
   });
