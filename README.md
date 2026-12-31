@@ -224,7 +224,9 @@ The UI auto-refreshes every 1.5s while in `NORMAL` mode as your AI agent updates
 | `Ctrl+d` / `Ctrl+u`, `PgDn` / `PgUp` | Half-page jump |
 | `gg` / `G` | Jump to top / bottom |
 | `h` / `l`, `←` / `→`, `Tab` / `Shift+Tab` | Switch pane / cycle detail tabs |
-| `1`–`6` | Jump directly to `Overview`, `Workflow`, `Impacts/DB`, `Edge Cases`, `Diff/Verify`, `Audit` |
+| `1`–`7` | Jump directly to `Overview`, `Workflow`, `Impacts/DB`, `Edge Cases`, `Diff/Verify`, `Audit`, `Worktrees` |
+| `w` / `[` / `]` | Jump to `7:Worktrees` / cycle directly to previous or next Git worktree |
+| `t` / `T` (Worktrees tab) | Open selected worktree in a new tab / split pane in the same Windows Terminal (`wt -w 0`) or tmux session |
 | `Enter` | Set active run (Runs pane) / open HTML book (Detail pane) |
 | `/` | Live filter runs by ID, title, stage, or risk |
 | `:` | Enter ex-command mode |
@@ -233,7 +235,7 @@ The UI auto-refreshes every 1.5s while in `NORMAL` mode as your AI agent updates
 | `s` / `v` / `b` | Run scan / run verify / generate blind audit brief |
 | `?` / `r` / `q` | Toggle help overlay / reload state / quit |
 
-Ex-commands: `:q`/`:quit`, `:use [id]`, `:approve [note]`, `:render [pre|final]`, `:open [pre|final|portal]`, `:portal`, `:scan`, `:verify`, `:audit`, `:strict` (toggle `strict_gate`), `:lock` (toggle `enforce_planned_files`), `:r`/`:refresh`, `:h`/`:help`.
+Ex-commands: `:q`/`:quit`, `:use [id]`, `:approve [note]`, `:render [pre|final]`, `:open [pre|final|portal]`, `:portal`, `:scan`, `:verify`, `:audit`, `:ec-status <id> <status> [note]`, `:wt`, `:wt-create <task> [branch] [base]`, `:wt-use <t>`, `:wt-tab [t]`, `:wt-split [t]`, `:wt-clean <t> [--force]`, `:strict` (toggle `strict_gate`), `:lock` (toggle `enforce_planned_files`), `:r`/`:refresh`, `:h`/`:help`.
 
 ## Command Reference
 

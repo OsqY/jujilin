@@ -1986,3 +1986,93 @@ modules:
     assert!(md.contains("## Project Guidelines"));
     assert!(md.contains("Validate tax payload schema v2"));
 }
+
+#[test]
+fn v08_tui_multi_worktree_management_and_switching() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+    use jujilin::tui::AppState;
+    use jujilin::worktree::{paths_equal, parse_worktrees_porcelain};
+
+    // Parser sanity check.
+    let parsed = parse_worktrees_porcelain(
+        "worktree /repo\nHEAD abcdef123456\nbranch refs/heads/main\n\nworktree /repo/.jujilin/worktrees/feat-a\nHEAD 123456abcdef\nbranch refs/heads/jujilin/feat-a\n\n",
+    );
+    assert_eq!(parsed.len(), 2);
+    assert!(parsed[0].is_main);
+    assert_eq!(parsed[0].branch, "main");
+    assert!(!parsed[1].is_main);
+    assert_eq!(parsed[1].branch, "jujilin/feat-a");
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.name", "T"]).current_dir(root).status().unwrap();
+    fs::write(root.join("README.md"), "# demo\n").unwrap();
+    Command::new("git").args(["add", "."]).current_dir(root).status().unwrap();
+    Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(root).status().unwrap();
+
+    // Create a run in the main worktree.
+    let main_scope = Scope {
+        task_id: "main-run".to_string(),
+        title: "Main worktree run".to_string(),
+        project_name: "wt-demo".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec![],
+        external_projects: vec![],
+        created_at: "2026-12-31T00:00:00Z".to_string(),
+    };
+    let main_rdir = jujilin::state::run_dir(root, "main-run");
+    write_json(&main_rdir.join("scope.json"), &main_scope).unwrap();
+    write_json(&main_rdir.join("dossier.json"), &Dossier::starter(&main_scope)).unwrap();
+    write_active_run(root, "main-run").unwrap();
+
+    let mut app = AppState::new(root).unwrap();
+    assert_eq!(app.worktrees().len(), 1);
+    assert_eq!(app.selected_run().unwrap().task_id, "main-run");
+
+    // Create two worktrees from inside the TUI.
+    app.execute_command("wt-create feat-a");
+    app.execute_command("wt-create feat-b");
+    assert_eq!(app.worktrees().len(), 3);
+
+    // Switch into feat-a and verify isolated run state.
+    app.execute_command("wt-use feat-a");
+    let wt_a_root = app.current_root().to_path_buf();
+    assert!(!paths_equal(&wt_a_root, root));
+
+    let wt_scope = Scope {
+        task_id: "wt-run".to_string(),
+        title: "Worktree feat-a run".to_string(),
+        project_name: "wt-demo".to_string(),
+        primary_repo: wt_a_root.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec![],
+        external_projects: vec![],
+        created_at: "2026-12-31T00:00:00Z".to_string(),
+    };
+    let wt_rdir = jujilin::state::run_dir(&wt_a_root, "wt-run");
+    write_json(&wt_rdir.join("scope.json"), &wt_scope).unwrap();
+    write_json(&wt_rdir.join("dossier.json"), &Dossier::starter(&wt_scope)).unwrap();
+    write_active_run(&wt_a_root, "wt-run").unwrap();
+    app.reload().unwrap();
+    assert_eq!(app.selected_run().unwrap().task_id, "wt-run");
+
+    // Cycle worktrees using `]` and `[` keys.
+    let press = |code: KeyCode| KeyEvent::new_with_kind(code, KeyModifiers::NONE, KeyEventKind::Press);
+    let before_cycle = app.current_root().to_path_buf();
+    app.handle_key(press(KeyCode::Char(']')));
+    assert!(!paths_equal(app.current_root(), &before_cycle));
+    app.handle_key(press(KeyCode::Char('[')));
+    assert!(paths_equal(app.current_root(), &before_cycle));
+
+    // Clean both worktrees; switching back to main automatically when removing active one.
+    app.execute_command("wt-clean feat-a --force");
+    assert_eq!(app.worktrees().len(), 2);
+    assert!(paths_equal(app.current_root(), root));
+    assert_eq!(app.selected_run().unwrap().task_id, "main-run");
+
+    app.execute_command("wt-clean feat-b --force");
+    assert_eq!(app.worktrees().len(), 1);
+}

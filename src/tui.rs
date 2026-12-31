@@ -35,6 +35,7 @@ use crate::state::{
 };
 use crate::updater::{self, WorkspaceSyncStatus};
 use crate::verify::{self, SnapshotDiff, VerificationRecord};
+use crate::worktree::{self, WorktreeEntry};
 
 const AUTO_REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -76,16 +77,18 @@ pub enum DetailTab {
     EdgeCases = 3,
     DiffVerify = 4,
     Audit = 5,
+    Worktrees = 6,
 }
 
 impl DetailTab {
-    pub const ALL: [DetailTab; 6] = [
+    pub const ALL: [DetailTab; 7] = [
         DetailTab::Overview,
         DetailTab::Workflow,
         DetailTab::Impacts,
         DetailTab::EdgeCases,
         DetailTab::DiffVerify,
         DetailTab::Audit,
+        DetailTab::Worktrees,
     ];
 
     pub fn title(self) -> &'static str {
@@ -96,6 +99,7 @@ impl DetailTab {
             DetailTab::EdgeCases => "4:Edge Cases",
             DetailTab::DiffVerify => "5:Diff/Verify",
             DetailTab::Audit => "6:Audit",
+            DetailTab::Worktrees => "7:Worktrees",
         }
     }
 
@@ -176,6 +180,9 @@ impl RunSnapshot {
 
 pub struct AppState {
     pub root: PathBuf,
+    repo_root: PathBuf,
+    worktrees: Vec<WorktreeEntry>,
+    selected_worktree: usize,
     config: JujilinConfig,
     active_run: Option<String>,
     runs: Vec<RunSnapshot>,
@@ -198,6 +205,9 @@ impl AppState {
     pub fn new(root: &Path) -> Result<Self> {
         let mut app = Self {
             root: root.to_path_buf(),
+            repo_root: root.to_path_buf(),
+            worktrees: Vec::new(),
+            selected_worktree: 0,
             config: JujilinConfig::default(),
             active_run: None,
             runs: Vec::new(),
@@ -225,6 +235,29 @@ impl AppState {
         self.config = JujilinConfig::load_optional(&self.root)?;
         self.active_run = state::read_active_run(&self.root)?;
         self.workspace_status = updater::check_workspace_status(&self.root);
+
+        let mut wts = worktree::inspect_worktrees(&self.repo_root);
+        if wts.is_empty() {
+            wts = worktree::inspect_worktrees(&self.root);
+        }
+        if let Some(main_wt) = wts.iter().find(|w| w.is_main) {
+            self.repo_root = main_wt.path.clone();
+        }
+        let prev_sel_wt_path = self.worktrees.get(self.selected_worktree).map(|w| w.path.clone());
+        self.worktrees = wts;
+        if let Some(ref p) = prev_sel_wt_path
+            && let Some(idx) = self.worktrees.iter().position(|w| worktree::paths_equal(&w.path, p))
+        {
+            self.selected_worktree = idx;
+        } else if let Some(idx) = self
+            .worktrees
+            .iter()
+            .position(|w| worktree::paths_equal(&w.path, &self.root))
+        {
+            self.selected_worktree = idx;
+        } else if self.selected_worktree >= self.worktrees.len() {
+            self.selected_worktree = self.worktrees.len().saturating_sub(1);
+        }
         if self.available_release.is_none()
             && !updater::update_check_disabled(&self.config.updates)
             && let Some(cache_path) = updater::update_cache_path()
@@ -396,6 +429,14 @@ impl AppState {
         self.available_release.as_ref()
     }
 
+    pub fn worktrees(&self) -> &[WorktreeEntry] {
+        &self.worktrees
+    }
+
+    pub fn current_root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn load_cached_release_from(&mut self, cache_path: &Path) {
         self.available_release = updater::release_from_cache_path(cache_path);
     }
@@ -430,7 +471,13 @@ impl AppState {
                             self.detail_scroll = 0;
                         }
                     }
-                    Pane::Detail => self.detail_scroll = 0,
+                    Pane::Detail => {
+                        if self.tab == DetailTab::Worktrees {
+                            self.selected_worktree = 0;
+                        } else {
+                            self.detail_scroll = 0;
+                        }
+                    }
                 }
                 return;
             }
@@ -456,7 +503,13 @@ impl AppState {
                     }
                 }
                 Pane::Detail => {
-                    self.detail_scroll = self.detail_scroll.saturating_add(200);
+                    if self.tab == DetailTab::Worktrees {
+                        if !self.worktrees.is_empty() {
+                            self.selected_worktree = self.worktrees.len() - 1;
+                        }
+                    } else {
+                        self.detail_scroll = self.detail_scroll.saturating_add(200);
+                    }
                 }
             },
 
@@ -489,11 +542,24 @@ impl AppState {
             }
 
             // Direct tab jumps
-            KeyCode::Char(c @ '1'..='6') => {
+            KeyCode::Char(c @ '1'..='7') => {
                 let idx = (c as u8 - b'1') as usize;
                 self.tab = DetailTab::from_index(idx);
                 self.focus = Pane::Detail;
                 self.detail_scroll = 0;
+            }
+            KeyCode::Char('w') => {
+                self.tab = DetailTab::Worktrees;
+                self.focus = Pane::Detail;
+                self.detail_scroll = 0;
+            }
+            KeyCode::Char('[') => self.action_cycle_worktree(-1),
+            KeyCode::Char(']') => self.action_cycle_worktree(1),
+            KeyCode::Char('t') if self.tab == DetailTab::Worktrees => {
+                self.action_open_worktree_terminal(None, false);
+            }
+            KeyCode::Char('T') if self.tab == DetailTab::Worktrees => {
+                self.action_open_worktree_terminal(None, true);
             }
 
             // Modes & overlays
@@ -513,6 +579,11 @@ impl AppState {
             KeyCode::Enter => {
                 if self.focus == Pane::Runs {
                     self.action_set_active_run();
+                } else if self.tab == DetailTab::Worktrees {
+                    if let Some(wt) = self.worktrees.get(self.selected_worktree) {
+                        let p = wt.path.clone();
+                        self.action_switch_worktree(p);
+                    }
                 } else {
                     self.action_open_html(None);
                 }
@@ -668,7 +739,14 @@ impl AppState {
                 }
             }
             Pane::Detail => {
-                self.detail_scroll = self.detail_scroll.saturating_add(amount as u16);
+                if self.tab == DetailTab::Worktrees {
+                    if !self.worktrees.is_empty() {
+                        let max = self.worktrees.len() - 1;
+                        self.selected_worktree = (self.selected_worktree + amount).min(max);
+                    }
+                } else {
+                    self.detail_scroll = self.detail_scroll.saturating_add(amount as u16);
+                }
             }
         }
     }
@@ -680,7 +758,11 @@ impl AppState {
                 self.detail_scroll = 0;
             }
             Pane::Detail => {
-                self.detail_scroll = self.detail_scroll.saturating_sub(amount as u16);
+                if self.tab == DetailTab::Worktrees {
+                    self.selected_worktree = self.selected_worktree.saturating_sub(amount);
+                } else {
+                    self.detail_scroll = self.detail_scroll.saturating_sub(amount as u16);
+                }
             }
         }
     }
@@ -749,6 +831,77 @@ impl AppState {
             "scan" => self.action_scan(),
             "verify" => self.action_verify(),
             "audit" => self.action_blind_audit_brief(),
+            "wt" | "worktrees" => {
+                self.tab = DetailTab::Worktrees;
+                self.focus = Pane::Detail;
+                self.detail_scroll = 0;
+            }
+            "wt-create" => {
+                let parts: Vec<&str> = arg.split_whitespace().collect();
+                let Some(task) = parts.first() else {
+                    self.status_msg = "Usage: :wt-create <task> [branch] [base]".to_string();
+                    return;
+                };
+                let branch = parts.get(1).copied();
+                let base = parts.get(2).copied();
+                match worktree::create_worktree(&self.repo_root, task, branch, base) {
+                    Ok(p) => {
+                        let _ = self.reload();
+                        if let Some(idx) = self
+                            .worktrees
+                            .iter()
+                            .position(|w| worktree::paths_equal(&w.path, &p))
+                        {
+                            self.selected_worktree = idx;
+                        }
+                        self.tab = DetailTab::Worktrees;
+                        self.focus = Pane::Detail;
+                        self.status_msg = format!("Created worktree '{}' at {}", task, p.display());
+                    }
+                    Err(e) => self.status_msg = format!("Worktree create failed: {e:#}"),
+                }
+            }
+            "wt-use" => {
+                if let Some(wt) = self.resolve_worktree_target(arg) {
+                    let p = wt.path.clone();
+                    self.action_switch_worktree(p);
+                } else {
+                    self.status_msg = format!("Worktree '{arg}' not found. See tab 7:Worktrees.");
+                }
+            }
+            "wt-tab" => self.action_open_worktree_terminal(if arg.is_empty() { None } else { Some(arg) }, false),
+            "wt-split" => self.action_open_worktree_terminal(if arg.is_empty() { None } else { Some(arg) }, true),
+            "wt-clean" => {
+                let force = arg.split_whitespace().any(|t| t == "--force" || t == "-f");
+                let target = arg
+                    .split_whitespace()
+                    .find(|t| !t.starts_with('-'))
+                    .unwrap_or("");
+                if target.is_empty() {
+                    self.status_msg = "Usage: :wt-clean <index|branch|name> [--force]".to_string();
+                    return;
+                }
+                let Some(wt) = self.resolve_worktree_target(target) else {
+                    self.status_msg = format!("Worktree '{target}' not found.");
+                    return;
+                };
+                if wt.is_main {
+                    self.status_msg = "Cannot remove the main worktree.".to_string();
+                    return;
+                }
+                let wt_path = wt.path.clone();
+                let wt_branch = wt.branch.clone();
+                if worktree::paths_equal(&self.root, &wt_path) {
+                    self.root = self.repo_root.clone();
+                }
+                match worktree::remove_worktree_by_path(&self.repo_root, &wt_path, force) {
+                    Ok(()) => {
+                        let _ = self.reload();
+                        self.status_msg = format!("Removed worktree '{wt_branch}'.");
+                    }
+                    Err(e) => self.status_msg = format!("Worktree remove failed: {e:#}"),
+                }
+            }
             "ec-status" => {
                 let mut parts = arg.splitn(3, char::is_whitespace);
                 let id = parts.next().unwrap_or("").trim();
@@ -1156,6 +1309,76 @@ impl AppState {
             Err(e) => self.status_msg = format!("Failed to update {ec_id}: {e:#}"),
         }
     }
+
+    fn resolve_worktree_target(&self, raw: &str) -> Option<&WorktreeEntry> {
+        let q = raw.trim();
+        if q.is_empty() {
+            return self.worktrees.get(self.selected_worktree);
+        }
+        if let Ok(idx) = q.parse::<usize>()
+            && let Some(wt) = self.worktrees.get(idx)
+        {
+            return Some(wt);
+        }
+        self.worktrees.iter().find(|w| {
+            w.branch == q
+                || w.branch == format!("jujilin/{q}")
+                || w.path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == q)
+        })
+    }
+
+    fn action_switch_worktree(&mut self, target_path: PathBuf) {
+        self.root = target_path.clone();
+        self.selected_run = 0;
+        self.detail_scroll = 0;
+        self.available_release = None;
+        match self.reload() {
+            Ok(()) => {
+                let branch = self
+                    .worktrees
+                    .iter()
+                    .find(|w| worktree::paths_equal(&w.path, &target_path))
+                    .map(|w| w.branch.as_str())
+                    .unwrap_or("worktree");
+                self.status_msg = format!("Switched to worktree '{branch}' ({})", target_path.display());
+            }
+            Err(e) => self.status_msg = format!("Failed to switch worktree: {e:#}"),
+        }
+    }
+
+    fn action_cycle_worktree(&mut self, delta: isize) {
+        if self.worktrees.len() <= 1 {
+            self.status_msg = "Only 1 worktree found. Use :wt-create <task> to add one.".to_string();
+            return;
+        }
+        let cur = self
+            .worktrees
+            .iter()
+            .position(|w| worktree::paths_equal(&w.path, &self.root))
+            .unwrap_or(self.selected_worktree);
+        let len = self.worktrees.len() as isize;
+        let next = ((cur as isize + delta) % len + len) % len;
+        let path = self.worktrees[next as usize].path.clone();
+        self.action_switch_worktree(path);
+    }
+
+    fn action_open_worktree_terminal(&mut self, target: Option<&str>, split_pane: bool) {
+        let Some(wt) = (match target {
+            Some(t) => self.resolve_worktree_target(t),
+            None => self.worktrees.get(self.selected_worktree),
+        }) else {
+            self.status_msg = "No worktree selected.".to_string();
+            return;
+        };
+        let path = wt.path.clone();
+        match worktree::open_worktree_in_terminal(&path, split_pane) {
+            Ok(msg) => self.status_msg = msg,
+            Err(e) => self.status_msg = format!("Open terminal failed: {e:#}"),
+        }
+    }
 }
 
 /// Toggle a top-level boolean key (`strict_gate` or `enforce_planned_files`) in `jujilin.yaml`
@@ -1296,6 +1519,22 @@ fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
         spans.push(Span::styled(
             " | no runs found ",
             Style::default().fg(Color::DarkGray),
+        ));
+    }
+    if app.worktrees.len() > 1 {
+        let pos = app
+            .worktrees
+            .iter()
+            .position(|w| worktree::paths_equal(&w.path, &app.root))
+            .unwrap_or(0);
+        let branch = &app.worktrees[pos].branch;
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            format!(" wt:{branch} ({}/{}) ", pos + 1, app.worktrees.len()),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
         ));
     }
     if app.workspace_status.needs_update {
@@ -1446,13 +1685,17 @@ fn draw_detail_pane(f: &mut Frame, app: &AppState, area: Rect) {
         .divider(" | ");
     f.render_widget(tabs, inner_chunks[0]);
 
-    let content_lines = match app.selected_run() {
-        Some(run) => build_detail_lines(run, app.tab),
-        None => vec![
-            Line::from("No run selected."),
-            Line::from(""),
-            Line::from("Run `jujilin init --task <id> --title \"...\"` to create your first verification run."),
-        ],
+    let content_lines = if app.tab == DetailTab::Worktrees {
+        build_worktrees_lines(app)
+    } else {
+        match app.selected_run() {
+            Some(run) => build_detail_lines(run, app.tab),
+            None => vec![
+                Line::from("No run selected."),
+                Line::from(""),
+                Line::from("Run `jujilin init --task <id> --title \"...\"` to create your first verification run."),
+            ],
+        }
     };
 
     let body = Paragraph::new(content_lines)
@@ -1776,6 +2019,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                 }
             }
         }
+        DetailTab::Worktrees => {}
         DetailTab::Audit => {
             lines.push(Line::from(Span::styled(
                 "Independent Audit",
@@ -1823,7 +2067,7 @@ fn draw_footer(f: &mut Frame, app: &AppState, area: Rect) {
         InputMode::Normal => (
             " NORMAL ",
             Color::Cyan,
-            " j/k:move  h/l:tab  1-6:jump  /:filter  ::cmd  a:approve  u:update  o:html  s:scan  v:verify  ?:help  q:quit",
+            " j/k:move  h/l:tab  1-7:jump  w:wt  [/]:switch-wt  /:filter  ::cmd  a:approve  u:update  ?:help  q:quit",
         ),
         InputMode::Search => (" SEARCH /", Color::Yellow, ""),
         InputMode::Command => (" COMMAND :", Color::Magenta, ""),
@@ -1882,6 +2126,64 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
         .split(vert[1])[1]
 }
 
+fn build_worktrees_lines(app: &AppState) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    lines.push(Line::from(Span::styled(
+        format!("Git Worktrees ({})", app.worktrees.len()),
+        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(Span::styled(
+        "Enter:switch  [/]:cycle  t:WT tab  T:WT split  :wt-create <task>  :wt-clean <t> [--force]",
+        Style::default().fg(Color::DarkGray),
+    )));
+    lines.push(Line::from(""));
+
+    if app.worktrees.is_empty() {
+        lines.push(Line::from("  No git worktrees detected in this directory."));
+        return lines;
+    }
+
+    for (idx, wt) in app.worktrees.iter().enumerate() {
+        let cursor = if idx == app.selected_worktree { "▸" } else { " " };
+        let active = if worktree::paths_equal(&wt.path, &app.root) {
+            "*"
+        } else {
+            " "
+        };
+        let role = if wt.is_main { "[MAIN]" } else { "[WT]  " };
+        let dirty_lbl = if wt.is_dirty { "*dirty" } else { "clean " };
+        let dirty_color = if wt.is_dirty { Color::Yellow } else { Color::Green };
+        let active_run = wt
+            .active_run
+            .as_deref()
+            .map(|r| format!(" active={r}"))
+            .unwrap_or_default();
+
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("{cursor}{active} {idx}: {role} "),
+                Style::default().fg(if idx == app.selected_worktree {
+                    Color::Cyan
+                } else {
+                    Color::Gray
+                }),
+            ),
+            Span::styled(
+                wt.branch.clone(),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!(" ({}) ", wt.head)),
+            Span::styled(dirty_lbl, Style::default().fg(dirty_color)),
+            Span::raw(format!("  runs={}{active_run}", wt.runs_count)),
+        ]));
+        lines.push(Line::from(Span::styled(
+            format!("      {}", wt.path.display()),
+            Style::default().fg(Color::DarkGray),
+        )));
+    }
+    lines
+}
+
 fn draw_help_overlay(f: &mut Frame) {
     let area = centered_rect(70, 72, f.area());
     f.render_widget(Clear, area);
@@ -1904,11 +2206,15 @@ fn draw_help_overlay(f: &mut Frame) {
         Line::from("  o / p              Open HTML book / open archive portal"),
         Line::from("  s / v / b          Scan blast radius / verify / blind audit brief"),
         Line::from("  e (Edge Cases tab) Cycle edge-case status (invalidates hash)"),
+        Line::from("  w / [ / ]          Worktrees tab / switch prev or next worktree"),
+        Line::from("  t / T (WT tab)     Open worktree in same WT tab / split pane"),
         Line::from("  u / U / r / q      Upgrade hooks / update CLI binary / reload / quit"),
         Line::from(""),
         Line::from("  Ex-commands: :q :use [id] :approve [note] :render [pre|final]"),
         Line::from("               :open [pre|final|portal] :scan :verify :audit"),
         Line::from("               :ec-status <id> <status> [note]"),
+        Line::from("               :wt-create <task> [branch] [base] :wt-use <t>"),
+        Line::from("               :wt-tab [t] :wt-split [t] :wt-clean <t> [--force]"),
         Line::from("               :update :update-hooks :check-update :update-binary"),
         Line::from("               :strict :lock :r :h"),
     ];
