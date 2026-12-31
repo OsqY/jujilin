@@ -18,6 +18,8 @@ pub struct CiReport {
     pub run_id: Option<String>,
     pub changed_files: Vec<String>,
     pub touched_modules: Vec<String>,
+    #[serde(default)]
+    pub hotspots: Vec<String>,
     pub errors: Vec<String>,
     pub dossier_sha_short: Option<String>,
     pub risk_level: Option<String>,
@@ -55,6 +57,17 @@ impl CiReport {
                 self.touched_modules
                     .iter()
                     .map(|m| format!("`{m}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        if !self.hotspots.is_empty() {
+            let _ = writeln!(
+                out,
+                "- **Churn Hotspots:** {}",
+                self.hotspots
+                    .iter()
+                    .map(|h| format!("`{h}`"))
                     .collect::<Vec<_>>()
                     .join(", ")
             );
@@ -184,6 +197,7 @@ pub fn run_ci_check(
         run_id: run_id.clone(),
         changed_files,
         touched_modules,
+        hotspots: Vec::new(),
         errors: Vec::new(),
         dossier_sha_short: None,
         risk_level: None,
@@ -231,6 +245,20 @@ pub fn run_ci_check(
 
     let val_errs = schema::validate_dossier(&scope, &dossier, Stage::Final);
     report.errors.extend(val_errs);
+
+    let diff_bundle = diff::collect_diffs(&scope).unwrap_or_default();
+    let blast_opt: Option<crate::scanner::BlastRadiusReport> =
+        state::read_optional_json(&rdir.join("blast-radius.json"))
+            .ok()
+            .flatten();
+    let risk_rep =
+        crate::risk::assess_diff_risk(root, &diff_bundle, blast_opt.as_ref(), &config.budget);
+    report.hotspots = risk_rep
+        .hotspots
+        .iter()
+        .map(|h| format!("{} ({} commits)", h.path, h.commits))
+        .collect();
+    report.errors.extend(risk_rep.budget_violations);
 
     if let Some(ver) =
         state::read_optional_json::<VerificationRecord>(&rdir.join("verification.json"))

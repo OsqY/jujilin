@@ -37,6 +37,13 @@ pub enum AdapterKind {
     All,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum HookProtocol {
+    Auto,
+    Json,
+    Claude,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Scaffold jujilin.yaml, hook configs, verification skill, and AGENTS.md
@@ -181,6 +188,10 @@ pub enum Commands {
         /// Command(s) to execute (supports "repo-name::command" for external repos)
         #[arg(long = "cmd")]
         commands: Vec<String>,
+
+        /// Run only verify_commands from modules touched by the current diff (falls back to verification.commands)
+        #[arg(long)]
+        smart: bool,
 
         /// Project root directory (defaults to current directory)
         #[arg(long)]
@@ -415,10 +426,45 @@ pub enum Commands {
         dir: Option<PathBuf>,
     },
 
-    /// Lifecycle hook gate handlers (stdin/stdout JSON protocol; always exits 0)
+    /// Manage isolated Git worktrees for verification runs
+    Worktree {
+        #[command(subcommand)]
+        action: WorktreeAction,
+    },
+
+    /// Lifecycle hook gate handlers
     Gate {
         #[command(subcommand)]
         hook: GateCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WorktreeAction {
+    /// Create an isolated Git worktree under .jujilin/worktrees/<task>
+    Create {
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(long)]
+        base: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// List active Git worktrees
+    List {
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Remove an isolated task worktree
+    Clean {
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
 }
 
@@ -782,7 +828,15 @@ pub enum SnapshotAction {
 #[derive(Debug, Subcommand)]
 pub enum GateCommand {
     /// PreToolUse gate blocking source edits until pre-edit dossier is validated, rendered, and approved
-    PreEdit,
+    PreEdit {
+        /// Output protocol: auto-detect, json (Antigravity), or claude (exit 2 + stderr on block)
+        #[arg(long, value_enum, default_value_t = HookProtocol::Auto)]
+        protocol: HookProtocol,
+    },
     /// Stop gate prompting continuation if tracked changes lack a final verified HTML report
-    PostEdit,
+    PostEdit {
+        /// Output protocol: auto-detect, json (Antigravity), or claude (exit 2 + stderr on block)
+        #[arg(long, value_enum, default_value_t = HookProtocol::Auto)]
+        protocol: HookProtocol,
+    },
 }

@@ -46,6 +46,12 @@ updates:
   auto_check: true
   check_interval_hours: 24
 
+# Optional diff-risk & blast-radius budget (enforced by `jujilin ci check`).
+# budget:
+#   max_files: 10
+#   max_lines: 400
+#   warn_churn_commits: 10
+
 # Optional HTML report branding. Omit or leave commented out for the default neutral theme.
 # branding:
 #   company_name: "Acme Corp"
@@ -144,7 +150,7 @@ pub(crate) const CLAUDE_SETTINGS_JSON: &str = r#"{
         "hooks": [
           {
             "type": "command",
-            "command": "jujilin gate pre-edit"
+            "command": "jujilin gate pre-edit --protocol claude"
           }
         ]
       }
@@ -154,7 +160,7 @@ pub(crate) const CLAUDE_SETTINGS_JSON: &str = r#"{
         "hooks": [
           {
             "type": "command",
-            "command": "jujilin gate post-edit"
+            "command": "jujilin gate post-edit --protocol claude"
           }
         ]
       }

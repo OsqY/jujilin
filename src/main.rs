@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use jujilin::cli::{
     AuditAction, CacheAction, CiAction, Cli, Commands, DbAction, GateCommand, GitAction,
-    RecordAction, ScopeAction, SnapshotAction, Stage,
+    RecordAction, ScopeAction, SnapshotAction, Stage, WorktreeAction,
 };
 use jujilin::config::{CONFIG_FILENAME, DatabaseConfig, JujilinConfig, find_project_root};
 use jujilin::state::{
@@ -14,7 +14,7 @@ use jujilin::state::{
 };
 use jujilin::{
     audit, branding, brief, cache, ci, db, diff, doctor, gate, git_policy, i18n, installer, portal,
-    renderer, scanner, schema, setup, state, tui, updater, verify,
+    renderer, risk, scanner, schema, setup, state, tui, updater, verify, worktree,
 };
 
 fn main() {
@@ -40,13 +40,12 @@ fn real_main() -> i32 {
 
     let cli = Cli::parse();
 
-    // Hook gates MUST always exit 0 with valid JSON on stdout.
+    // Hook gates emit JSON (exit 0) for Antigravity, or exit 2 + stderr for Claude Code.
     if let Commands::Gate { hook } = cli.command {
-        match hook {
-            GateCommand::PreEdit => gate::run_pre_edit_hook(),
-            GateCommand::PostEdit => gate::run_post_edit_hook(),
-        }
-        return 0;
+        return match hook {
+            GateCommand::PreEdit { protocol } => gate::run_pre_edit_hook(protocol),
+            GateCommand::PostEdit { protocol } => gate::run_post_edit_hook(protocol),
+        };
     }
 
     if let Err(err) = run(cli) {
@@ -496,13 +495,31 @@ fn run(cli: Cli) -> Result<()> {
             }
         },
 
-        Commands::Verify { run, commands, dir } => {
+        Commands::Verify {
+            run,
+            commands,
+            smart,
+            dir,
+        } => {
             let root = resolve_dir(dir)?;
             let config = JujilinConfig::load_optional(&root)?;
             let run_id = resolve_run_id(&root, run)?;
-            let mut all_cmds = config.verification.commands.clone();
+            let mut all_cmds = if smart {
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let diffs = diff::collect_diffs(&scope)?;
+                let (mods, smart_cmds) = verify::select_smart_commands(&config, &diffs);
+                if !mods.is_empty() {
+                    println!("Smart verify matched module(s): {}", mods.join(", "));
+                }
+                smart_cmds
+            } else {
+                config.verification.commands.clone()
+            };
             for c in commands {
-                all_cmds.push(c);
+                if !all_cmds.contains(&c) {
+                    all_cmds.push(c);
+                }
             }
             let record = verify::run_verify(&root, &run_id, &all_cmds)?;
             println!(
@@ -825,6 +842,22 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 if let Some(p) = m.final_html {
                     println!("HTML(fin): {p}");
+                }
+            }
+            if let Ok(cfg) = JujilinConfig::load_optional(&root)
+                && let Ok(diffs) = diff::collect_diffs(&scope)
+            {
+                let blast_opt: Option<scanner::BlastRadiusReport> =
+                    state::read_optional_json(&run_dir.join("blast-radius.json"))
+                        .ok()
+                        .flatten();
+                let rr = risk::assess_diff_risk(&root, &diffs, blast_opt.as_ref(), &cfg.budget);
+                println!("DiffRisk:  {} ({})", rr.score, rr.recommended_risk);
+                for h in &rr.hotspots {
+                    println!("  ! hotspot: {} ({} commits)", h.path, h.commits);
+                }
+                for v in &rr.budget_violations {
+                    println!("  ! budget:  {v}");
                 }
             }
             maybe_print_update_notice(&root);
@@ -1734,6 +1767,36 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+
+        Commands::Worktree { action } => match action {
+            WorktreeAction::Create {
+                task,
+                branch,
+                base,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let path = worktree::create_worktree(
+                    &root,
+                    &task,
+                    branch.as_deref(),
+                    base.as_deref(),
+                )?;
+                println!("Created worktree at {}", path.display());
+                Ok(())
+            }
+            WorktreeAction::List { dir } => {
+                let root = resolve_dir(dir)?;
+                print!("{}", worktree::list_worktrees(&root)?);
+                Ok(())
+            }
+            WorktreeAction::Clean { task, force, dir } => {
+                let root = resolve_dir(dir)?;
+                let path = worktree::clean_worktree(&root, &task, force)?;
+                println!("Removed worktree {}", path.display());
+                Ok(())
+            }
+        },
 
         Commands::Gate { .. } => unreachable!("handled in main"),
     }

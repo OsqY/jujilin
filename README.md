@@ -254,7 +254,7 @@ Ex-commands: `:q`/`:quit`, `:use [id]`, `:approve [note]`, `:render [pre|final]`
 | `jujilin render --stage pre-edit \| final [--logo ...] [--favicon ...]` | Compile offline HTML verification book |
 | `jujilin open [--run <id>] [--stage ...] [--portal]` | Open HTML book or archive portal in default browser |
 | `jujilin approve [--run <id>] [--sha <hash>] [--by ...] [--note ...]` | Record hash-locked human approval |
-| `jujilin verify [--cmd ...]` | Run tests (supports `<repo>::<cmd>`) and bind results to diff SHA |
+| `jujilin verify [--cmd ...] [--smart]` | Run tests (supports `<repo>::<cmd>`, or `--smart` for touched-module `verify_commands`) and bind results to diff SHA |
 | `jujilin audit init \| brief \| record` | Unbiased blind adversarial audit workflow |
 | `jujilin handoff [--blind]` | Continuation handoff pack or blind audit brief |
 | `jujilin portal [--out ...]` | Compile branded multi-run archive at `.jujilin/index.html` |
@@ -262,7 +262,8 @@ Ex-commands: `:q`/`:quit`, `:use [id]`, `:approve [note]`, `:render [pre|final]`
 | `jujilin cache status \| clear` | Inspect or clear `.jujilin/cache/` |
 | `jujilin self-install [--dir <path>]` | Install binary to user bin dir (`%LOCALAPPDATA%\jujilin\bin` on Windows) and update User PATH |
 | `jujilin runs` / `use <id>` / `status` / `schema` | Multi-run management & JSON schema printout |
-| `jujilin gate pre-edit \| post-edit` | Lifecycle hook protocol handlers (always exit `0`) |
+| `jujilin worktree create \| list \| clean --task <id>` | Manage isolated Git worktrees under `.jujilin/worktrees/<task>` |
+| `jujilin gate pre-edit \| post-edit [--protocol auto\|json\|claude]` | Lifecycle hook gate handlers (exit `0` JSON for Antigravity, exit `2` + stderr for Claude Code) |
 
 ## Lifecycle Hook Gates
 

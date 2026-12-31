@@ -23,10 +23,11 @@ use crate::branding;
 use crate::cli::Stage;
 use crate::config::{CONFIG_FILENAME, JujilinConfig};
 use crate::db::LiveDbReport;
-use crate::diff;
+use crate::diff::{self, DiffBundle, LineKind};
 use crate::i18n;
 use crate::portal;
 use crate::renderer;
+use crate::risk::{self, DiffRiskReport};
 use crate::scanner::{self, BlastRadiusReport};
 use crate::schema;
 use crate::state::{
@@ -144,6 +145,8 @@ pub struct RunSnapshot {
     pub verification: Option<VerificationRecord>,
     pub snapshots: Vec<SnapshotDiff>,
     pub audit: Option<AuditReport>,
+    pub diffs: DiffBundle,
+    pub risk_report: Option<DiffRiskReport>,
 }
 
 impl RunSnapshot {
@@ -273,6 +276,13 @@ impl AppState {
             let audit = state::read_optional_json::<AuditReport>(&rdir.join("audit.json"))
                 .ok()
                 .flatten();
+            let diffs = diff::collect_diffs(&scope).unwrap_or_default();
+            let risk_report = Some(risk::assess_diff_risk(
+                &self.root,
+                &diffs,
+                blast.as_ref(),
+                &self.config.budget,
+            ));
 
             snapshots.push(RunSnapshot {
                 task_id: id,
@@ -289,6 +299,8 @@ impl AppState {
                 verification,
                 snapshots: run_snaps,
                 audit,
+                diffs,
+                risk_report,
             });
         }
 
@@ -522,6 +534,9 @@ impl AppState {
             KeyCode::Char('s') => self.action_scan(),
             KeyCode::Char('v') => self.action_verify(),
             KeyCode::Char('b') => self.action_blind_audit_brief(),
+            KeyCode::Char('e') if self.tab == DetailTab::EdgeCases => {
+                self.action_cycle_edge_case_status();
+            }
             KeyCode::Char('u') => {
                 if self.workspace_status.configured {
                     self.mode = InputMode::ConfirmUpdate;
@@ -731,6 +746,17 @@ impl AppState {
             "scan" => self.action_scan(),
             "verify" => self.action_verify(),
             "audit" => self.action_blind_audit_brief(),
+            "ec-status" => {
+                let mut parts = arg.splitn(3, char::is_whitespace);
+                let id = parts.next().unwrap_or("").trim();
+                let st = parts.next().unwrap_or("").trim();
+                let note = parts.next().unwrap_or("").trim();
+                if id.is_empty() || st.is_empty() {
+                    self.status_msg = "Usage: :ec-status <EC-ID> <needs_human_check|mitigated|verified|out_of_scope> [note]".to_string();
+                } else {
+                    self.action_set_edge_case_status(id, st, note);
+                }
+            }
             "u" | "update" | "update-hooks" => self.action_update_hooks(),
             "check-update" => match updater::check_latest_release() {
                 Ok(rc) if rc.update_available => {
@@ -1062,6 +1088,68 @@ impl AppState {
                 );
             }
             Err(e) => self.status_msg = format!("Workspace update failed: {e:#}"),
+        }
+    }
+
+    fn action_cycle_edge_case_status(&mut self) {
+        let Some(run) = self.selected_run() else {
+            self.status_msg = "No run selected.".to_string();
+            return;
+        };
+        let Some(ec) = run
+            .dossier
+            .edge_cases
+            .iter()
+            .find(|e| e.status == "needs_human_check")
+            .or_else(|| run.dossier.edge_cases.first())
+        else {
+            self.status_msg = "No edge cases in selected run.".to_string();
+            return;
+        };
+        let next = match ec.status.as_str() {
+            "needs_human_check" => "mitigated",
+            "mitigated" => "verified",
+            "verified" => "out_of_scope",
+            _ => "needs_human_check",
+        };
+        let id = ec.id.clone();
+        self.action_set_edge_case_status(&id, next, "");
+    }
+
+    fn action_set_edge_case_status(&mut self, ec_id: &str, status: &str, note: &str) {
+        let valid = matches!(
+            status,
+            "needs_human_check" | "mitigated" | "verified" | "out_of_scope"
+        );
+        if !valid {
+            self.status_msg = format!(
+                "Invalid status '{status}'. Use needs_human_check|mitigated|verified|out_of_scope."
+            );
+            return;
+        }
+        let Some(run) = self.selected_run() else {
+            self.status_msg = "No run selected.".to_string();
+            return;
+        };
+        let run_id = run.task_id.clone();
+        let mut dossier = run.dossier.clone();
+        let Some(ec) = dossier.edge_cases.iter_mut().find(|e| e.id == ec_id) else {
+            self.status_msg = format!("Edge case '{ec_id}' not found in run '{run_id}'.");
+            return;
+        };
+        ec.status = status.to_string();
+        if !note.is_empty() {
+            ec.resolution_note = note.to_string();
+        }
+        let path = state::run_dir(&self.root, &run_id).join("dossier.json");
+        match state::write_json(&path, &dossier) {
+            Ok(()) => {
+                let _ = self.reload();
+                self.status_msg = format!(
+                    "Updated {ec_id} -> {status} (approval hash changed; re-render & re-approve)"
+                );
+            }
+            Err(e) => self.status_msg = format!("Failed to update {ec_id}: {e:#}"),
         }
     }
 }
@@ -1432,6 +1520,28 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                 )));
                 lines.push(Line::from(run.dossier.diagnostic.root_cause.clone()));
             }
+            if let Some(rr) = &run.risk_report {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "Diff-Risk Score: {} ({})",
+                        rr.score, rr.recommended_risk
+                    ),
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                )));
+                for h in &rr.hotspots {
+                    lines.push(Line::from(format!(
+                        "  ! hotspot: {} ({} commits)",
+                        h.path, h.commits
+                    )));
+                }
+                for v in &rr.budget_violations {
+                    lines.push(Line::from(Span::styled(
+                        format!("  ✗ budget: {v}"),
+                        Style::default().fg(Color::Red),
+                    )));
+                }
+            }
         }
         DetailTab::Workflow => {
             lines.push(Line::from(vec![
@@ -1606,6 +1716,51 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                     sn.after_exit_code
                 )));
             }
+            if !run.diffs.files.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "Working-Tree Diff ({} file(s), +{} / -{})",
+                        run.diffs.files.len(),
+                        run.diffs.total_additions,
+                        run.diffs.total_deletions
+                    ),
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                )));
+                for fd in &run.diffs.files {
+                    lines.push(Line::from(Span::styled(
+                        format!("  [{}] {} (+{}/-{})", fd.repo, fd.path, fd.additions, fd.deletions),
+                        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                    )));
+                    let mut shown = 0usize;
+                    for hunk in &fd.hunks {
+                        if shown >= 120 {
+                            lines.push(Line::from("    ... (truncated)"));
+                            break;
+                        }
+                        lines.push(Line::from(Span::styled(
+                            format!("    {}", hunk.header),
+                            Style::default().fg(Color::Cyan),
+                        )));
+                        shown += 1;
+                        for dl in &hunk.lines {
+                            if shown >= 120 {
+                                break;
+                            }
+                            let (prefix, style) = match dl.kind {
+                                LineKind::Add => ("+", Style::default().fg(Color::Green)),
+                                LineKind::Del => ("-", Style::default().fg(Color::Red)),
+                                LineKind::Context => (" ", Style::default().fg(Color::Gray)),
+                            };
+                            lines.push(Line::from(Span::styled(
+                                format!("    {prefix}{}", dl.text),
+                                style,
+                            )));
+                            shown += 1;
+                        }
+                    }
+                }
+            }
         }
         DetailTab::Audit => {
             lines.push(Line::from(Span::styled(
@@ -1734,10 +1889,12 @@ fn draw_help_overlay(f: &mut Frame) {
         Line::from("  a                  Approve selected run (with confirmation)"),
         Line::from("  o / p              Open HTML book / open archive portal"),
         Line::from("  s / v / b          Scan blast radius / verify / blind audit brief"),
+        Line::from("  e (Edge Cases tab) Cycle edge-case status (invalidates hash)"),
         Line::from("  u / U / r / q      Upgrade hooks / update CLI binary / reload / quit"),
         Line::from(""),
         Line::from("  Ex-commands: :q :use [id] :approve [note] :render [pre|final]"),
         Line::from("               :open [pre|final|portal] :scan :verify :audit"),
+        Line::from("               :ec-status <id> <status> [note]"),
         Line::from("               :update :update-hooks :check-update :update-binary"),
         Line::from("               :strict :lock :r :h"),
     ];

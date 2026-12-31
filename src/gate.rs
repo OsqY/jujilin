@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::cli::Stage;
+use crate::cli::{HookProtocol, Stage};
 use crate::config::{JujilinConfig, find_project_root};
 use crate::diff;
 use crate::schema;
@@ -463,26 +463,55 @@ pub fn evaluate_post_edit(input: &StopHookInput) -> HookDecision {
     HookDecision::allow()
 }
 
-pub fn run_pre_edit_hook() {
+fn emit_hook_decision(
+    decision: &HookDecision,
+    protocol: HookProtocol,
+    raw_input: &str,
+) -> i32 {
+    let use_claude = match protocol {
+        HookProtocol::Claude => true,
+        HookProtocol::Json => false,
+        HookProtocol::Auto => {
+            raw_input.contains("\"tool_name\"") || raw_input.contains("\"stop_hook_active\"")
+        }
+    };
+
+    if use_claude {
+        if decision.decision == "allow" {
+            return 0;
+        }
+        let msg = decision
+            .reason
+            .as_deref()
+            .unwrap_or("[jujilin] Action blocked by verification gate.");
+        eprintln!("{msg}");
+        return 2;
+    }
+
+    let out = serde_json::to_string(decision)
+        .unwrap_or_else(|_| r#"{"decision":"allow"}"#.to_string());
+    println!("{out}");
+    0
+}
+
+pub fn run_pre_edit_hook(protocol: HookProtocol) -> i32 {
     let mut raw = String::new();
     let _ = io::stdin().read_to_string(&mut raw);
     let decision = match serde_json::from_str::<PreToolUseInput>(&raw) {
         Ok(input) => evaluate_pre_edit(&input),
         Err(_) => HookDecision::allow(),
     };
-    let out = serde_json::to_string(&decision).unwrap_or_else(|_| r#"{"decision":"allow"}"#.to_string());
-    println!("{out}");
+    emit_hook_decision(&decision, protocol, &raw)
 }
 
-pub fn run_post_edit_hook() {
+pub fn run_post_edit_hook(protocol: HookProtocol) -> i32 {
     let mut raw = String::new();
     let _ = io::stdin().read_to_string(&mut raw);
     let decision = match serde_json::from_str::<StopHookInput>(&raw) {
         Ok(input) => evaluate_post_edit(&input),
         Err(_) => HookDecision::allow(),
     };
-    let out = serde_json::to_string(&decision).unwrap_or_else(|_| r#"{"decision":"allow"}"#.to_string());
-    println!("{out}");
+    emit_hook_decision(&decision, protocol, &raw)
 }
 
 #[cfg(test)]

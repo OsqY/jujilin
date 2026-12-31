@@ -152,6 +152,36 @@ pub fn exec_shell(cmd: &str, cwd: &Path) -> Result<(i32, String, u64)> {
     Ok((code, combined, elapsed_ms))
 }
 
+/// Select targeted `verify_commands` from modules whose `paths` globs match `diffs`.
+/// Falls back to `config.verification.commands` when no module-specific commands apply.
+pub fn select_smart_commands(
+    config: &crate::config::JujilinConfig,
+    diffs: &diff::DiffBundle,
+) -> (Vec<String>, Vec<String>) {
+    let mut matched_modules = Vec::new();
+    let mut cmds = Vec::new();
+
+    for (name, mcfg) in &config.modules {
+        let hit = diffs
+            .files
+            .iter()
+            .any(|f| mcfg.paths.iter().any(|pat| crate::ci::glob_match(pat, &f.path)));
+        if hit {
+            matched_modules.push(name.clone());
+            for c in &mcfg.verify_commands {
+                if !cmds.contains(c) {
+                    cmds.push(c.clone());
+                }
+            }
+        }
+    }
+
+    if cmds.is_empty() {
+        cmds = config.verification.commands.clone();
+    }
+    (matched_modules, cmds)
+}
+
 /// Execute verification commands, persist `verification.json`, and sync into `dossier.json`.
 /// Supports optional `<repo-name>::<command>` syntax to run commands in external repos.
 pub fn run_verify(

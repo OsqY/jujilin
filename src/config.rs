@@ -32,6 +32,10 @@ pub struct JujilinConfig {
     #[serde(default)]
     pub updates: UpdatesConfig,
 
+    /// Optional diff-risk & blast-radius budget enforced in CI and surfaced in status/TUI.
+    #[serde(default)]
+    pub budget: DiffBudgetConfig,
+
     /// Optional branding for generated HTML verification reports.
     #[serde(default)]
     pub branding: Option<BrandingConfig>,
@@ -197,6 +201,33 @@ impl Default for UpdatesConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiffBudgetConfig {
+    /// Maximum allowed modified files in a diff before CI fails.
+    #[serde(default)]
+    pub max_files: Option<usize>,
+    /// Maximum allowed added + deleted lines in a diff before CI fails.
+    #[serde(default)]
+    pub max_lines: Option<usize>,
+    /// Commit-count threshold in recent history to flag a file as a churn hotspot.
+    #[serde(default = "default_churn_threshold")]
+    pub warn_churn_commits: usize,
+}
+
+fn default_churn_threshold() -> usize {
+    10
+}
+
+impl Default for DiffBudgetConfig {
+    fn default() -> Self {
+        Self {
+            max_files: None,
+            max_lines: None,
+            warn_churn_commits: default_churn_threshold(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ColorOverrides {
     #[serde(default)]
@@ -219,6 +250,9 @@ pub struct ModuleConfig {
     pub entities: Vec<String>,
     #[serde(default)]
     pub contracts: Vec<String>,
+    /// Targeted verification commands run when `jujilin verify --smart` detects this module changed.
+    #[serde(default)]
+    pub verify_commands: Vec<String>,
     #[serde(default)]
     pub external_projects: Vec<ExternalProjectSpec>,
 }

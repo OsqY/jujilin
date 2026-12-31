@@ -1739,3 +1739,127 @@ fn v061_cached_auto_update_check_and_tui_badge() {
     .unwrap();
     assert!(!release_from_cache_path(&cache_file).unwrap().update_available);
 }
+
+#[test]
+fn v07_claude_exit2_smart_verify_risk_budget_worktree_and_tui_diff() {
+    use jujilin::ci::run_ci_check;
+    use jujilin::config::JujilinConfig;
+    use jujilin::diff::collect_diffs;
+    use jujilin::risk::assess_diff_risk;
+    use jujilin::tui::AppState;
+    use jujilin::verify::select_smart_commands;
+    use jujilin::worktree::{clean_worktree, create_worktree, list_worktrees};
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.name", "T"]).current_dir(root).status().unwrap();
+    fs::create_dir_all(root.join("src/billing")).unwrap();
+    fs::write(root.join("src/billing/invoice.rs"), "pub fn total() -> i32 { 1 }\n").unwrap();
+    Command::new("git").args(["add", "."]).current_dir(root).status().unwrap();
+    Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(root).status().unwrap();
+
+    fs::write(
+        root.join("jujilin.yaml"),
+        r#"project:
+  name: v07-demo
+strict_gate: true
+budget:
+  max_files: 1
+  max_lines: 10
+  warn_churn_commits: 1
+modules:
+  billing:
+    paths: ["src/billing/**"]
+    verify_commands: ["echo billing-ok"]
+  other:
+    paths: ["src/other/**"]
+    verify_commands: ["echo other-should-not-run"]
+"#,
+    )
+    .unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_jujilin");
+
+    // 1. Claude Code `--protocol claude` returns exit code 2 + stderr on block.
+    let mut child = Command::new(bin)
+        .args(["gate", "pre-edit", "--protocol", "claude"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let payload = serde_json::json!({
+        "cwd": root.to_string_lossy(),
+        "tool_name": "Edit",
+        "tool_input": { "file_path": root.join("src/billing/invoice.rs").to_string_lossy() }
+    });
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "expected exit 2 for Claude hook deny");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("strict_gate"),
+        "expected stderr reason, got: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2. Smart module-targeted verify selects only `billing`.
+    assert!(
+        Command::new(bin)
+            .args(["init", "--task", "v07-run", "--title", "v0.7 test", "--dir"])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(root.join("src/billing/invoice.rs"), "pub fn total() -> i32 { 2 }\n").unwrap();
+    let scope: Scope =
+        jujilin::state::read_json(&jujilin::state::run_dir(root, "v07-run").join("scope.json"))
+            .unwrap();
+    let diffs = collect_diffs(&scope).unwrap();
+    let cfg = JujilinConfig::load_optional(root).unwrap();
+    let (mods, smart_cmds) = select_smart_commands(&cfg, &diffs);
+    assert_eq!(mods, vec!["billing".to_string()]);
+    assert_eq!(smart_cmds, vec!["echo billing-ok".to_string()]);
+
+    // 3. Diff-risk churn hotspot + budget enforcement in CI check.
+    fs::write(root.join("src/extra.rs"), "pub fn extra() {}\n").unwrap();
+    Command::new("git").args(["add", "src/extra.rs"]).current_dir(root).status().unwrap();
+    let diffs2 = collect_diffs(&scope).unwrap();
+    let risk_rep = assess_diff_risk(root, &diffs2, None, &cfg.budget);
+    assert!(!risk_rep.hotspots.is_empty());
+    assert!(!risk_rep.budget_violations.is_empty());
+    let ci_rep = run_ci_check(root, &cfg, Some("v07-run"), None, false, false);
+    assert!(!ci_rep.passed);
+    assert!(
+        ci_rep.errors.iter().any(|e| e.contains("budget.max_files")),
+        "expected budget.max_files error, got: {:?}",
+        ci_rep.errors
+    );
+
+    // 4. Isolated Git worktree create -> list -> clean.
+    let wt_path = create_worktree(root, "wt-1", None, None).unwrap();
+    assert!(wt_path.exists());
+    let listed = list_worktrees(root).unwrap();
+    assert!(listed.contains("wt-1"));
+    clean_worktree(root, "wt-1", true).unwrap();
+    assert!(!wt_path.exists());
+
+    // 5. TUI loads real diffs and `:ec-status` updates edge case status in dossier.json.
+    let mut app = AppState::new(root).unwrap();
+    assert!(!app.selected_run().unwrap().diffs.files.is_empty());
+    app.execute_command("ec-status EC-01 verified Confirmed in TUI");
+    let updated: Dossier =
+        jujilin::state::read_json(&jujilin::state::run_dir(root, "v07-run").join("dossier.json"))
+            .unwrap();
+    assert_eq!(updated.edge_cases[0].status, "verified");
+    assert_eq!(updated.edge_cases[0].resolution_note, "Confirmed in TUI");
+}
