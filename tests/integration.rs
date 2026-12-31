@@ -1,0 +1,756 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use image::{ImageBuffer, Rgba};
+use jujilin::branding::resolve_branding;
+use jujilin::brief::build_repo_brief;
+use jujilin::cli::{AdapterKind, Stage};
+use jujilin::config::BrandingConfig;
+use jujilin::diff::{collect_diffs, parse_unified_diff};
+use jujilin::gate::{
+    PreToolUseInput, StopHookInput, ToolCallPayload, evaluate_post_edit, evaluate_pre_edit,
+};
+use jujilin::renderer::{RenderContext, render_html};
+use jujilin::scanner::scan_scope;
+use jujilin::schema::validate_dossier;
+use jujilin::setup::run_setup;
+use jujilin::state::{
+    Approval, BehavioralCheck, CommandResult, Dossier, EdgeCase, EvidenceItem,
+    ExternalImpact, ExternalProjectEntry, RenderMeta, Scope, WorkflowStep, compute_run_hash,
+    list_runs, read_json, write_active_run, write_json,
+};
+use jujilin::verify::{capture_snapshot, load_snapshot_diffs, run_verify};
+use tempfile::tempdir;
+
+fn make_logo_png(path: &Path) {
+    let img: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::from_fn(96, 96, |x, y| {
+        if x < 60 {
+            Rgba([14, 116, 144, 255]) // deep teal
+        } else if y < 48 {
+            Rgba([234, 88, 12, 255]) // warm orange accent
+        } else {
+            Rgba([255, 255, 255, 255])
+        }
+    });
+    img.save(path).expect("save synthetic png logo");
+}
+
+fn fill_valid_pre_edit_dossier(scope: &Scope, dossier: &mut Dossier) {
+    dossier.risk_level = "HIGH".to_string();
+    dossier.problem.summary = "Prevent stale defaults during row update".to_string();
+    dossier.problem.description =
+        "Updating an existing record overwrites discount_rate with the form default 0 when the field is omitted.".to_string();
+    dossier.problem.acceptance_criteria = vec![
+        "Omitted optional fields preserve persisted values.".to_string(),
+        "External webhook payload contract stays backwards compatible.".to_string(),
+    ];
+    dossier.workflow_map.entry_point = "PATCH /api/v1/orders/:id".to_string();
+    dossier.workflow_map.steps = vec![
+        WorkflowStep {
+            order: 1,
+            layer: "http".to_string(),
+            component: "OrderFormController.update".to_string(),
+            location: "src/orders/controller.rs:42".to_string(),
+            inputs: "JSON patch payload".to_string(),
+            defaults_and_transforms: "Default struct fills missing discount_rate = 0.0".to_string(),
+            outputs_and_side_effects: "Calls OrderService::apply_update".to_string(),
+        },
+        WorkflowStep {
+            order: 2,
+            layer: "persistence".to_string(),
+            component: "OrderRepository.save".to_string(),
+            location: "src/orders/repo.rs:88".to_string(),
+            inputs: "Validated OrderUpdate".to_string(),
+            defaults_and_transforms: "Writes updated row inside transaction".to_string(),
+            outputs_and_side_effects: "Emits order.updated event".to_string(),
+        },
+    ];
+    dossier.diagnostic.root_cause =
+        "Deserialization uses #[serde(default)] instead of Option<T> for patch payloads.".to_string();
+    dossier.diagnostic.current_behavior_proof =
+        "PATCH {\"note\":\"ok\"} resets discount_rate from 0.15 to 0.00 in integration test.".to_string();
+    dossier.diagnostic.evidence = vec![EvidenceItem {
+        title: "Before-patch payload trace".to_string(),
+        kind: "trace".to_string(),
+        location: "src/orders/controller.rs:48".to_string(),
+        content: "before.discount_rate=0.15 -> after.discount_rate=0.00".to_string(),
+    }];
+    dossier.proposed_fix.strategy =
+        "Switch patch DTO fields to Option<T> and only overwrite columns explicitly present.".to_string();
+    dossier.proposed_fix.files_to_modify = vec!["src/orders/controller.rs".to_string()];
+    dossier.proposed_fix.rollback_plan = "Revert single commit; no schema migration.".to_string();
+    dossier.edge_cases = vec![EdgeCase {
+        id: "EC-01".to_string(),
+        category: "defaults".to_string(),
+        title: "Explicit zero vs omitted field".to_string(),
+        severity: "HIGH".to_string(),
+        scenario: "Caller intentionally sends discount_rate: 0.0 to clear a discount.".to_string(),
+        mitigation: "Option<f64> distinguishes None (keep) from Some(0.0) (clear).".to_string(),
+        status: "mitigated".to_string(),
+        resolution_note: "Covered by unit tests for None and Some(0.0).".to_string(),
+    }];
+    dossier.external_impacts = scope
+        .external_projects
+        .iter()
+        .map(|ext| ExternalImpact {
+            project: ext.name.clone(),
+            checked: true,
+            coupling: "event:order.updated".to_string(),
+            risk: "LOW".to_string(),
+            analysis: format!("Verified {} ignores unchanged fields and tolerates existing schema.", ext.name),
+            references: vec!["src/consumer.rs:19".to_string()],
+            action_required: "None".to_string(),
+        })
+        .collect();
+}
+
+#[test]
+fn branding_optional_default_and_logo_auto_palette() {
+    let dir = tempdir().unwrap();
+
+    // No branding config -> neutral default, no embedded data URI.
+    let def = resolve_branding(dir.path(), None, None, None).unwrap();
+    assert_eq!(def.source, "default");
+    assert!(def.logo_data_uri.is_none());
+    assert!(def.favicon_data_uri.is_none());
+
+    // Logo PNG -> auto-extracted palette + embedded base64 logo & favicon fallback.
+    let logo_path = dir.path().join("logo.png");
+    make_logo_png(&logo_path);
+    let cfg = BrandingConfig {
+        company_name: Some("Acme Systems".to_string()),
+        logo: Some(logo_path),
+        favicon: None,
+        palette_mode: "auto".to_string(),
+        colors: None,
+    };
+    let auto = resolve_branding(dir.path(), Some(&cfg), None, None).unwrap();
+    assert_eq!(auto.source, "logo:auto");
+    assert!(auto.logo_data_uri.as_deref().unwrap().starts_with("data:image/png;base64,"));
+    assert_eq!(auto.favicon_data_uri, auto.logo_data_uri);
+    assert_ne!(auto.primary, def.primary);
+}
+
+#[test]
+fn multi_repo_scan_and_validation_and_html_render() {
+    let ws = tempdir().unwrap();
+    let primary = ws.path().join("primary");
+    let ext = ws.path().join("notifier-service");
+    fs::create_dir_all(primary.join("src")).unwrap();
+    fs::create_dir_all(ext.join("src")).unwrap();
+
+    fs::write(
+        primary.join("src/orders.rs"),
+        "pub fn update_order_row(discount_rate: f64) {}\n",
+    )
+    .unwrap();
+    fs::write(
+        ext.join("src/consumer.rs"),
+        "pub fn on_order_updated() { let _ = \"discount_rate\"; }\n",
+    )
+    .unwrap();
+
+    let scope = Scope {
+        task_id: "ord-42".to_string(),
+        title: "Fix omitted field overwrite".to_string(),
+        project_name: "orders-core".to_string(),
+        primary_repo: primary.to_string_lossy().to_string(),
+        modules: vec!["orders".to_string()],
+        symbols: vec!["discount_rate".to_string()],
+        external_projects: vec![ExternalProjectEntry {
+            name: "notifier-service".to_string(),
+            path: ext.to_string_lossy().to_string(),
+            role: "Webhook notifier".to_string(),
+            coupling: vec!["event:order.updated".to_string()],
+            source: "cli:ad-hoc".to_string(),
+        }],
+        created_at: "2026-12-30T00:00:00Z".to_string(),
+    };
+
+    // Multi-repo blast radius scan finds both primary and external repo.
+    let blast = scan_scope(&scope, &scope.symbols, 20, 100, false).unwrap();
+    assert_eq!(blast.repos_scanned, 2);
+    assert_eq!(blast.total_matches, 2);
+    assert!(blast.matches.iter().any(|m| m.repo == "primary"));
+    assert!(blast.matches.iter().any(|m| m.repo == "notifier-service"));
+
+    // Starter dossier fails validation.
+    let mut dossier = Dossier::starter(&scope);
+    let errs = validate_dossier(&scope, &dossier, Stage::PreEdit);
+    assert!(!errs.is_empty());
+
+    // Validated dossier passes and renders self-contained HTML with escaped XSS payloads.
+    fill_valid_pre_edit_dossier(&scope, &mut dossier);
+    assert!(validate_dossier(&scope, &dossier, Stage::PreEdit).is_empty());
+
+    let fake_diff = "diff --git a/src/orders.rs b/src/orders.rs\n--- a/src/orders.rs\n+++ b/src/orders.rs\n@@ -1,2 +1,2 @@\n-let tag = \"<script>alert(1)</script>\";\n+let tag = \"safe\";\n";
+    let parsed_files = parse_unified_diff("primary", fake_diff);
+    let diff_bundle = jujilin::diff::DiffBundle {
+        files: parsed_files,
+        total_additions: 1,
+        total_deletions: 1,
+        diff_sha256: "abc123".to_string(),
+        has_non_state_changes: true,
+    };
+
+    let logo_path = ws.path().join("logo.png");
+    make_logo_png(&logo_path);
+    let branding = resolve_branding(ws.path(), None, Some(&logo_path), None).unwrap();
+    let sha = compute_run_hash(&scope, &dossier).unwrap();
+
+    let html = render_html(&RenderContext {
+        scope: &scope,
+        dossier: &dossier,
+        blast: Some(&blast),
+        live_db: None,
+        diffs: &diff_bundle,
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: &sha,
+        approval: None,
+        config_project_name: "orders-core",
+    });
+
+    assert!(html.contains("data:image/png;base64,"));
+    assert!(html.contains("notifier-service"));
+    assert!(html.contains("EC-01"));
+    assert!(html.contains(&format!("jujilin approve --run ord-42 --sha {}", &sha[..12])));
+    assert!(!html.contains("<script>alert(1)</script>"));
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(html.contains(r#"class="sidebar""#));
+    assert!(html.contains(r#"id="sidebar-toggle""#));
+    assert!(html.contains(r#"id="view-toggle""#));
+    assert!(html.contains(r#"data-chapter="overview""#));
+    assert!(html.contains(r#"data-chapter="diffs""#));
+    assert!(html.contains(r#"id="chapter-pager""#));
+    assert!(html.contains(r##"href="#diff-file-0""##));
+    assert!(html.contains(r##"href="#edge-0""##));
+    assert!(html.contains(r#"class="workflow-svg""#));
+    assert!(html.contains("OrderFormController"));
+}
+
+#[test]
+fn hook_gate_enforces_pre_edit_and_post_edit_lifecycle() {
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+
+    // Initialize git repo with one committed source file.
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.email", "test@example.com"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.name", "Tester"]).current_dir(root).status().unwrap();
+    fs::write(root.join("app.rs"), "fn main() {}\n").unwrap();
+    Command::new("git").args(["add", "app.rs"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(root).status().unwrap();
+
+    let run_id = "gate-test";
+    let run_dir = jujilin::state::run_dir(root, run_id);
+    let scope = Scope {
+        task_id: run_id.to_string(),
+        title: "Test gate".to_string(),
+        project_name: "demo".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec![],
+        external_projects: vec![],
+        created_at: "2026-12-30T00:00:00Z".to_string(),
+    };
+    let mut dossier = Dossier::starter(&scope);
+    write_json(&run_dir.join("scope.json"), &scope).unwrap();
+    write_json(&run_dir.join("dossier.json"), &dossier).unwrap();
+    write_active_run(root, run_id).unwrap();
+
+    let edit_source = PreToolUseInput {
+        cwd: Some(root.to_string_lossy().to_string()),
+        workspace_paths: vec![],
+        tool_call: Some(ToolCallPayload {
+            name: "edit_file".to_string(),
+            args: serde_json::json!({ "Path": root.join("app.rs").to_string_lossy() }),
+        }),
+    };
+    let edit_dossier = PreToolUseInput {
+        cwd: Some(root.to_string_lossy().to_string()),
+        workspace_paths: vec![],
+        tool_call: Some(ToolCallPayload {
+            name: "edit_file".to_string(),
+            args: serde_json::json!({ "Path": run_dir.join("dossier.json").to_string_lossy() }),
+        }),
+    };
+
+    // 1. Source edit denied while dossier incomplete; dossier edit allowed!
+    assert_eq!(evaluate_pre_edit(&edit_source).decision, "deny");
+    assert_eq!(evaluate_pre_edit(&edit_dossier).decision, "allow");
+
+    // 2. Valid dossier, still denied without rendered HTML.
+    fill_valid_pre_edit_dossier(&scope, &mut dossier);
+    write_json(&run_dir.join("dossier.json"), &dossier).unwrap();
+    let sha = compute_run_hash(&scope, &dossier).unwrap();
+    assert_eq!(evaluate_pre_edit(&edit_source).decision, "deny");
+
+    // 3. Rendered HTML, still denied without approval.
+    let mut meta = RenderMeta {
+        pre_edit_sha: Some(sha.clone()),
+        ..Default::default()
+    };
+    write_json(&run_dir.join("render-meta.json"), &meta).unwrap();
+    assert_eq!(evaluate_pre_edit(&edit_source).decision, "deny");
+
+    // 4. Approved -> source edit allowed!
+    let approval = Approval {
+        task_id: run_id.to_string(),
+        dossier_sha256: sha.clone(),
+        approved_by: "alice".to_string(),
+        approved_at: "2026-12-30T00:00:00Z".to_string(),
+        note: String::new(),
+    };
+    write_json(&run_dir.join("approval.json"), &approval).unwrap();
+    assert_eq!(evaluate_pre_edit(&edit_source).decision, "allow");
+
+    // 5. Modify source file -> Stop hook requests continuation until final verification rendered.
+    fs::write(root.join("app.rs"), "fn main() { println!(\"ok\"); }\n").unwrap();
+    let stop = StopHookInput {
+        cwd: Some(root.to_string_lossy().to_string()),
+        workspace_paths: vec![],
+        continuation_active: false,
+        termination_reason: "NO_TOOL_CALL".to_string(),
+    };
+    assert_eq!(evaluate_post_edit(&stop).decision, "continue");
+
+    // Continuation guard prevents infinite loop.
+    let stop_cont = StopHookInput {
+        continuation_active: true,
+        ..stop.clone()
+    };
+    assert_eq!(evaluate_post_edit(&stop_cont).decision, "allow");
+
+    // Complete final dossier + matching diff SHA -> Stop hook allows finishing!
+    dossier.stage = "final".to_string();
+    dossier.verification.commands_run.push(CommandResult {
+        command: "cargo test".to_string(),
+        exit_code: 0,
+        stdout_excerpt: "test result: ok".to_string(),
+        duration_ms: 42,
+        verified_diff_sha: String::new(),
+    });
+    dossier.verification.behavioral_checks.push(BehavioralCheck {
+        name: "preserves defaults".to_string(),
+        before: "reset to 0".to_string(),
+        after: "preserved 0.15".to_string(),
+        passed: true,
+    });
+    write_json(&run_dir.join("dossier.json"), &dossier).unwrap();
+    let final_sha = compute_run_hash(&scope, &dossier).unwrap();
+    let diff_bundle = collect_diffs(&scope).unwrap();
+    meta.final_sha = Some(final_sha);
+    meta.final_diff_sha = Some(diff_bundle.diff_sha256);
+    write_json(&run_dir.join("render-meta.json"), &meta).unwrap();
+    assert_eq!(evaluate_post_edit(&stop).decision, "allow");
+
+    // 6. Changing dossier invalidates pre-edit approval automatically.
+    dossier.proposed_fix.strategy.push_str(" Extra change.");
+    write_json(&run_dir.join("dossier.json"), &dossier).unwrap();
+    assert_eq!(evaluate_pre_edit(&edit_source).decision, "deny");
+}
+
+#[test]
+fn setup_scaffolds_expected_files_without_clobbering() {
+    let dir = tempdir().unwrap();
+    let first = run_setup(dir.path(), AdapterKind::Antigravity, false).unwrap();
+    assert_eq!(first.created.len(), 4);
+    assert!(dir.path().join("jujilin.yaml").exists());
+    assert!(dir.path().join(".agents/hooks.json").exists());
+    assert!(dir.path().join(".agents/skills/jujilin-verify/SKILL.md").exists());
+    assert!(dir.path().join("AGENTS.md").exists());
+
+    // Second run skips existing files.
+    let second = run_setup(dir.path(), AdapterKind::Antigravity, false).unwrap();
+    assert!(second.created.is_empty());
+    assert_eq!(second.skipped.len(), 4);
+    let _loaded: serde_json::Value = read_json(&dir.path().join(".agents/hooks.json")).unwrap();
+
+    // Claude adapter scaffolds .claude/settings.json and CLAUDE.md.
+    let claude = run_setup(dir.path(), AdapterKind::Claude, false).unwrap();
+    assert_eq!(claude.created.len(), 2);
+    assert!(dir.path().join(".claude/settings.json").exists());
+    assert!(dir.path().join("CLAUDE.md").exists());
+}
+
+#[test]
+fn structural_analyzers_and_brief_generation() {
+    let ws = tempdir().unwrap();
+    let primary = ws.path().join("primary");
+    let ext = ws.path().join("billing-svc");
+    fs::create_dir_all(primary.join("db")).unwrap();
+    fs::create_dir_all(ext.join("api")).unwrap();
+
+    fs::write(
+        primary.join("db/orders.sql"),
+        "CREATE TRIGGER trg_orders_audit AFTER UPDATE ON orders;\nUPDATE orders SET total = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        ext.join("api/orders.proto"),
+        "  rpc SyncOrders(OrdersReq) returns (OrdersRes);\n",
+    )
+    .unwrap();
+
+    let scope = Scope {
+        task_id: "struct-1".to_string(),
+        title: "Audit structural findings".to_string(),
+        project_name: "core".to_string(),
+        primary_repo: primary.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec!["orders".to_string()],
+        external_projects: vec![ExternalProjectEntry {
+            name: "billing-svc".to_string(),
+            path: ext.to_string_lossy().to_string(),
+            role: "Sync".to_string(),
+            coupling: vec!["proto:Orders".to_string()],
+            source: "cli:ad-hoc".to_string(),
+        }],
+        created_at: "2026-12-30T00:00:00Z".to_string(),
+    };
+
+    let blast = scan_scope(&scope, &scope.symbols, 20, 100, false).unwrap();
+    assert!(blast.sql_findings.iter().any(|f| f.kind == "trigger" && f.repo == "primary"));
+    assert!(blast.sql_findings.iter().any(|f| f.kind == "write_update" && f.repo == "primary"));
+    assert!(blast.contract_findings.iter().any(|f| f.kind == "proto" && f.repo == "billing-svc"));
+
+    let ext_brief = build_repo_brief(&scope, Some(&blast), "billing-svc");
+    assert!(ext_brief.contains("billing-svc"));
+    assert!(ext_brief.contains("api/orders.proto"));
+    assert!(!ext_brief.contains("db/orders.sql")); // strictly isolated to target repo!
+}
+
+#[test]
+fn verify_staleness_and_characterization_snapshots() {
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.email", "test@example.com"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.name", "Tester"]).current_dir(root).status().unwrap();
+    fs::write(root.join("lib.rs"), "pub fn v() -> i32 { 1 }\n").unwrap();
+    Command::new("git").args(["add", "lib.rs"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(root).status().unwrap();
+
+    let run_id = "ver-1";
+    let run_dir = jujilin::state::run_dir(root, run_id);
+    let scope = Scope {
+        task_id: run_id.to_string(),
+        title: "Verify & snapshot".to_string(),
+        project_name: "demo".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec![],
+        external_projects: vec![],
+        created_at: "2026-12-30T00:00:00Z".to_string(),
+    };
+    let mut dossier = Dossier::starter(&scope);
+    fill_valid_pre_edit_dossier(&scope, &mut dossier);
+    dossier.stage = "final".to_string();
+    write_json(&run_dir.join("scope.json"), &scope).unwrap();
+    write_json(&run_dir.join("dossier.json"), &dossier).unwrap();
+    write_active_run(root, run_id).unwrap();
+
+    assert_eq!(list_runs(root).unwrap(), vec!["ver-1"]);
+
+    // Capture JSON before/after snapshot (different key order, one changed value).
+    capture_snapshot(
+        root,
+        run_id,
+        "before",
+        "patch-dto",
+        r#"printf '{"b":2,"a":1}'"#,
+        None,
+    )
+    .unwrap();
+    let (_after, diff_opt) = capture_snapshot(
+        root,
+        run_id,
+        "after",
+        "patch-dto",
+        r#"printf '{"a":1,"b":3}'"#,
+        None,
+    )
+    .unwrap();
+    let snap = diff_opt.unwrap();
+    assert!(snap.changed);
+    assert!(snap.diff_lines.iter().any(|l| l.kind == "del" && l.text.contains("\"b\": 2")));
+    assert!(snap.diff_lines.iter().any(|l| l.kind == "add" && l.text.contains("\"b\": 3")));
+    assert_eq!(load_snapshot_diffs(root, run_id).len(), 1);
+
+    // Edit source, run verify, render meta, and verify stop hook allows.
+    fs::write(root.join("lib.rs"), "pub fn v() -> i32 { 2 }\n").unwrap();
+    let rec = run_verify(root, run_id, &["echo all-good".to_string()]).unwrap();
+    assert!(rec.all_passed);
+
+    let dossier_after: Dossier = read_json(&run_dir.join("dossier.json")).unwrap();
+    let sha = compute_run_hash(&scope, &dossier_after).unwrap();
+    let diff_bundle = collect_diffs(&scope).unwrap();
+    write_json(
+        &run_dir.join("render-meta.json"),
+        &RenderMeta {
+            final_sha: Some(sha),
+            final_diff_sha: Some(diff_bundle.diff_sha256),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let stop = StopHookInput {
+        cwd: Some(root.to_string_lossy().to_string()),
+        workspace_paths: vec![],
+        continuation_active: false,
+        termination_reason: "NO_TOOL_CALL".to_string(),
+    };
+    assert_eq!(evaluate_post_edit(&stop).decision, "allow");
+
+    // Mutate source AFTER verification -> Stop hook blocks stop because verification.json is stale!
+    fs::write(root.join("lib.rs"), "pub fn v() -> i32 { 99 }\n").unwrap();
+    let res = evaluate_post_edit(&stop);
+    assert_eq!(res.decision, "continue");
+    assert!(res.reason.unwrap_or_default().contains("jujilin verify"));
+}
+
+#[test]
+fn cli_binary_end_to_end_scope_and_gate() {
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    let ext = ws.path().join("ext-svc");
+    fs::create_dir_all(&ext).unwrap();
+    fs::write(ext.join("handler.js"), "const x = 'order_total';\n").unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_jujilin");
+
+    let status = Command::new(bin)
+        .args(["init", "--task", "cli-1", "--title", "CLI test", "--symbol", "order_total", "--dir"])
+        .arg(root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let status = Command::new(bin)
+        .args(["scope", "add-repo", &format!("ext-svc={}", ext.display()), "--dir"])
+        .arg(root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let status = Command::new(bin)
+        .args(["scan", "--dir"])
+        .arg(root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let status = Command::new(bin)
+        .args(["brief", "--all", "--dir"])
+        .arg(root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(root.join(".jujilin/runs/cli-1/briefs/primary.md").exists());
+    assert!(root.join(".jujilin/runs/cli-1/briefs/ext-svc.md").exists());
+
+    // Invoke `jujilin gate pre-edit` over stdin; must exit 0 with camelCase JSON decision=deny.
+    let mut child = Command::new(bin)
+        .args(["gate", "pre-edit"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        let payload = serde_json::json!({
+            "cwd": root.to_string_lossy(),
+            "toolCall": {
+                "name": "edit_file",
+                "args": { "TargetFile": root.join("src/main.rs").to_string_lossy() }
+            }
+        });
+        child.stdin.as_mut().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "hook must always exit 0");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["decision"], "deny");
+    assert!(json["reason"].as_str().is_some());
+
+    // `jujilin schema` emits valid JSON contract.
+    let schema_out = Command::new(bin).arg("schema").output().unwrap();
+    assert!(schema_out.status.success());
+    let schema_json: serde_json::Value = serde_json::from_slice(&schema_out.stdout).unwrap();
+    assert!(schema_json["external_impacts"].is_array());
+    assert!(schema_json["edge_cases"].is_array());
+}
+
+#[test]
+fn doctor_reports_missing_external_repo_and_passes_after_setup() {
+    use jujilin::doctor::{CheckStatus, run_doctor};
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    run_setup(root, AdapterKind::Antigravity, false).unwrap();
+
+    let ok_checks = run_doctor(root);
+    assert!(
+        ok_checks.iter().all(|c| c.status != CheckStatus::Fail),
+        "unexpected doctor failures: {ok_checks:?}"
+    );
+
+    // Declare a missing external project -> doctor reports Fail.
+    fs::write(
+        root.join("jujilin.yaml"),
+        "project:\n  name: demo\nexternal_projects:\n  - name: ghost\n    path: ./does-not-exist\n",
+    )
+    .unwrap();
+    let fail_checks = run_doctor(root);
+    assert!(fail_checks
+        .iter()
+        .any(|c| c.name == "external_projects" && c.status == CheckStatus::Fail));
+}
+
+#[test]
+fn v2_shell_gate_live_sqlite_callgraph_and_portal() {
+    use jujilin::config::DatabaseConfig;
+    use jujilin::db::inspect_databases;
+    use jujilin::portal::render_portal_html;
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    let ext = ws.path().join("ext-api");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(&ext).unwrap();
+
+    // Multi-repo call-graph: 1-hop `apply_discount` touches `discount_rate`; 2-hop `handle_patch` calls `apply_discount`.
+    fs::write(
+        root.join("src/orders.rs"),
+        "pub fn apply_discount(discount_rate: f64) -> f64 { discount_rate }\n",
+    )
+    .unwrap();
+    fs::write(
+        ext.join("handler.rs"),
+        "pub fn handle_patch() { apply_discount(0.1); }\n",
+    )
+    .unwrap();
+
+    let run_id = "v2-run";
+    let run_dir = jujilin::state::run_dir(root, run_id);
+    let scope = Scope {
+        task_id: run_id.to_string(),
+        title: "v2 verification".to_string(),
+        project_name: "demo".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec!["orders".to_string(), "discount_rate".to_string()],
+        external_projects: vec![ExternalProjectEntry {
+            name: "ext-api".to_string(),
+            path: ext.to_string_lossy().to_string(),
+            role: "API".to_string(),
+            coupling: vec!["http:/orders".to_string()],
+            source: "cli:ad-hoc".to_string(),
+        }],
+        created_at: "2026-12-30T00:00:00Z".to_string(),
+    };
+    let mut dossier = Dossier::starter(&scope);
+    write_json(&run_dir.join("scope.json"), &scope).unwrap();
+    write_json(&run_dir.join("dossier.json"), &dossier).unwrap();
+    write_active_run(root, run_id).unwrap();
+
+    let blast = scan_scope(&scope, &scope.symbols, 20, 100, false).unwrap();
+    assert!(blast.call_graph.iter().any(|e| e.hop == 1 && e.caller_symbol == "apply_discount"));
+    assert!(
+        blast
+            .call_graph
+            .iter()
+            .any(|e| e.hop == 2 && e.caller_symbol == "handle_patch" && e.caller_repo == "ext-api")
+    );
+
+    // Shell-edit gate blocks mutating shell commands before approval, allows read-only & jujilin commands.
+    let mutating_shell = PreToolUseInput {
+        cwd: Some(root.to_string_lossy().to_string()),
+        workspace_paths: vec![],
+        tool_call: Some(ToolCallPayload {
+            name: "run_command".to_string(),
+            args: serde_json::json!({ "CommandLine": "sed -i 's/a/b/' src/orders.rs" }),
+        }),
+    };
+    let readonly_shell = PreToolUseInput {
+        cwd: Some(root.to_string_lossy().to_string()),
+        workspace_paths: vec![],
+        tool_call: Some(ToolCallPayload {
+            name: "run_command".to_string(),
+            args: serde_json::json!({ "CommandLine": "git status && rg discount_rate src/ 2>&1" }),
+        }),
+    };
+    assert_eq!(evaluate_pre_edit(&mutating_shell).decision, "deny");
+    assert_eq!(evaluate_pre_edit(&readonly_shell).decision, "allow");
+
+    // Live SQLite introspection (if `sqlite3` is available on PATH).
+    let has_sqlite = Command::new("sqlite3").arg("--version").output().is_ok_and(|o| o.status.success());
+    let live_db = if has_sqlite {
+        let db_file = root.join("demo.db");
+        let schema_sql = "\
+CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL);
+CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER, FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE);
+CREATE VIEW v_orders AS SELECT id, total FROM orders;
+CREATE TRIGGER trg_orders_touch AFTER UPDATE ON orders BEGIN SELECT 1; END;
+";
+        let st = Command::new("sqlite3")
+            .arg(&db_file)
+            .arg(schema_sql)
+            .status()
+            .unwrap();
+        assert!(st.success());
+
+        let rep = inspect_databases(
+            root,
+            &[DatabaseConfig {
+                name: "demo_sqlite".to_string(),
+                engine: "sqlite".to_string(),
+                dsn: Some(db_file.to_string_lossy().to_string()),
+                dsn_env: None,
+                schemas: vec![],
+            }],
+            &["orders".to_string()],
+            false,
+        );
+        assert_eq!(rep.databases_inspected, 1);
+        assert!(rep.objects.iter().any(|o| o.kind == "trigger"));
+        assert!(rep.objects.iter().any(|o| o.kind == "view"));
+        assert!(rep.objects.iter().any(|o| o.kind == "foreign_key" && o.definition.contains("CASCADE")));
+        Some(rep)
+    } else {
+        None
+    };
+
+    // Render HTML book with call graph + live DB objects + portal archive.
+    fill_valid_pre_edit_dossier(&scope, &mut dossier);
+    write_json(&run_dir.join("dossier.json"), &dossier).unwrap();
+    let branding = resolve_branding(root, None, None, None).unwrap();
+    let sha = compute_run_hash(&scope, &dossier).unwrap();
+    let html = render_html(&RenderContext {
+        scope: &scope,
+        dossier: &dossier,
+        blast: Some(&blast),
+        live_db: live_db.as_ref(),
+        diffs: &jujilin::diff::DiffBundle::default(),
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: &sha,
+        approval: None,
+        config_project_name: "demo",
+    });
+    assert!(html.contains(r#"id="call-graph""#));
+    if live_db.is_some() {
+        assert!(html.contains(r#"id="live-db-objects""#));
+        assert!(html.contains("trg_orders_touch"));
+    }
+
+    let portal_html = render_portal_html(root, &branding, "demo").unwrap();
+    assert!(portal_html.contains("jujilin Verification Archive"));
+    assert!(portal_html.contains("v2-run"));
+}

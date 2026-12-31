@@ -1,0 +1,975 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use clap::Parser;
+use jujilin::cli::{Cli, Commands, DbAction, GateCommand, ScopeAction, SnapshotAction, Stage};
+use jujilin::config::{CONFIG_FILENAME, DatabaseConfig, JujilinConfig, find_project_root};
+use jujilin::state::{
+    Approval, Dossier, ExternalImpact, ExternalProjectEntry, RenderMeta, Scope, compute_run_hash,
+    resolve_external_spec,
+};
+use jujilin::{
+    branding, brief, db, diff, doctor, gate, portal, renderer, scanner, schema, setup, state,
+    verify,
+};
+
+fn main() {
+    let cli = Cli::parse();
+
+    // Hook gates MUST always exit 0 with valid JSON on stdout.
+    if let Commands::Gate { hook } = cli.command {
+        match hook {
+            GateCommand::PreEdit => gate::run_pre_edit_hook(),
+            GateCommand::PostEdit => gate::run_post_edit_hook(),
+        }
+        return;
+    }
+
+    if let Err(err) = run(cli) {
+        eprintln!("error: {err:#}");
+        std::process::exit(1);
+    }
+}
+
+fn resolve_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
+    let base = match dir {
+        Some(p) => p,
+        None => std::env::current_dir().context("Failed to read current directory")?,
+    };
+    Ok(find_project_root(&base))
+}
+
+fn resolve_run_id(root: &Path, explicit: Option<String>) -> Result<String> {
+    if let Some(id) = explicit {
+        return Ok(id);
+    }
+    state::read_active_run(root)?
+        .context("No active run found. Run `jujilin init --task <id> --title \"...\"` first or pass --run <id>.")
+}
+
+fn run(cli: Cli) -> Result<()> {
+    match cli.command {
+        Commands::Setup {
+            dir,
+            adapter,
+            force,
+        } => {
+            let root = match dir {
+                Some(p) => p,
+                None => std::env::current_dir().context("Failed to read current directory")?,
+            };
+            let report = setup::run_setup(&root, adapter, force)?;
+            println!("jujilin setup complete in {}", root.display());
+            for created in report.created {
+                println!("  + {}", created.display());
+            }
+            for skipped in report.skipped {
+                println!("  = {} (already exists; use --force to overwrite)", skipped.display());
+            }
+            Ok(())
+        }
+
+        Commands::Init {
+            task,
+            title,
+            modules,
+            symbols,
+            external_repos,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let config = JujilinConfig::load_optional(&root)?;
+
+            let mut ext_map = std::collections::BTreeMap::<String, ExternalProjectEntry>::new();
+            let mut merged_symbols = symbols.clone();
+
+            // Global external projects from config.
+            for spec in &config.external_projects {
+                let resolved = resolve_external_path(&root, &spec.path);
+                ext_map.insert(
+                    spec.name.clone(),
+                    ExternalProjectEntry {
+                        name: spec.name.clone(),
+                        path: resolved.to_string_lossy().to_string(),
+                        role: spec.role.clone(),
+                        coupling: spec.coupling.clone(),
+                        source: "config:global".to_string(),
+                    },
+                );
+            }
+
+            // Module-scoped external projects and entities.
+            for mod_name in &modules {
+                if let Some(module) = config.modules.get(mod_name) {
+                    for ent in &module.entities {
+                        if !merged_symbols.contains(ent) {
+                            merged_symbols.push(ent.clone());
+                        }
+                    }
+                    for spec in &module.external_projects {
+                        let resolved = resolve_external_path(&root, &spec.path);
+                        ext_map.insert(
+                            spec.name.clone(),
+                            ExternalProjectEntry {
+                                name: spec.name.clone(),
+                                path: resolved.to_string_lossy().to_string(),
+                                role: spec.role.clone(),
+                                coupling: spec.coupling.clone(),
+                                source: format!("config:module:{mod_name}"),
+                            },
+                        );
+                    }
+                } else {
+                    eprintln!("warning: module '{mod_name}' not found in {CONFIG_FILENAME}");
+                }
+            }
+
+            // Ad-hoc external repos from CLI.
+            for raw in &external_repos {
+                let mut entry = resolve_external_spec(raw, &root)?;
+                entry.source = "cli:ad-hoc".to_string();
+                ext_map.insert(entry.name.clone(), entry);
+            }
+
+            let external_projects: Vec<ExternalProjectEntry> = ext_map.into_values().collect();
+            let run_dir = state::run_dir(&root, &task);
+            fs::create_dir_all(&run_dir)
+                .with_context(|| format!("Failed to create run directory {}", run_dir.display()))?;
+
+            let scope = Scope {
+                task_id: task.clone(),
+                title: title.clone(),
+                project_name: config.display_project_name(&root),
+                primary_repo: root.to_string_lossy().to_string(),
+                modules,
+                symbols: merged_symbols,
+                external_projects,
+                created_at: chrono::Utc::now().to_rfc3339(),
+            };
+
+            let dossier = Dossier::starter(&scope);
+            state::write_json(&run_dir.join("scope.json"), &scope)?;
+            state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+            state::write_active_run(&root, &task)?;
+
+            let hash = compute_run_hash(&scope, &dossier)?;
+            println!("Initialized run '{task}' ({title})");
+            println!("  run dir:  {}", run_dir.display());
+            println!("  dossier:  {}", run_dir.join("dossier.json").display());
+            println!("  ext repos: {}", scope.external_projects.len());
+            println!("  hash:     {}", &hash[..12]);
+            Ok(())
+        }
+
+        Commands::Scope { action } => match action {
+            ScopeAction::AddRepo {
+                spec,
+                role,
+                couplings,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let mut scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let mut dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+
+                let mut entry = resolve_external_spec(&spec, &root)?;
+                if let Some(r) = role {
+                    entry.role = r;
+                }
+                if !couplings.is_empty() {
+                    entry.coupling = couplings.clone();
+                }
+
+                let repo_name = entry.name.clone();
+                if let Some(existing) = scope
+                    .external_projects
+                    .iter_mut()
+                    .find(|e| e.name == repo_name)
+                {
+                    *existing = entry;
+                } else {
+                    scope.external_projects.push(entry);
+                }
+
+                if !dossier
+                    .external_impacts
+                    .iter()
+                    .any(|i| i.project == repo_name)
+                {
+                    dossier.external_impacts.push(ExternalImpact {
+                        project: repo_name.clone(),
+                        checked: false,
+                        coupling: if couplings.is_empty() {
+                            "TBD".to_string()
+                        } else {
+                            couplings.join(", ")
+                        },
+                        risk: "UNKNOWN".to_string(),
+                        analysis: String::new(),
+                        references: Vec::new(),
+                        action_required: String::new(),
+                    });
+                }
+
+                state::write_json(&run_dir.join("scope.json"), &scope)?;
+                state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+                let hash = compute_run_hash(&scope, &dossier)?;
+                println!(
+                    "Added external repo '{repo_name}' to run '{run_id}' (new hash: {}; prior approval invalidated)",
+                    &hash[..12]
+                );
+                Ok(())
+            }
+            ScopeAction::AddSymbol { symbol, run, dir } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let mut scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                if !scope.symbols.contains(&symbol) {
+                    scope.symbols.push(symbol.clone());
+                    state::write_json(&run_dir.join("scope.json"), &scope)?;
+                }
+                println!("Tracked symbol '{symbol}' in run '{run_id}' ({} total)", scope.symbols.len());
+                Ok(())
+            }
+        },
+
+        Commands::Runs { dir } => {
+            let root = resolve_dir(dir)?;
+            let active = state::read_active_run(&root)?;
+            let ids = state::list_runs(&root)?;
+            if ids.is_empty() {
+                println!("No runs found in {}", state::state_root(&root).join("runs").display());
+                return Ok(());
+            }
+            for id in ids {
+                let rdir = state::run_dir(&root, &id);
+                let marker = if active.as_deref() == Some(id.as_str()) {
+                    "*"
+                } else {
+                    " "
+                };
+                let scope = state::read_optional_json::<Scope>(&rdir.join("scope.json"))?;
+                let dossier = state::read_optional_json::<Dossier>(&rdir.join("dossier.json"))?;
+                let approval = state::read_optional_json::<Approval>(&rdir.join("approval.json"))?;
+                let (title, ext_n) = scope
+                    .as_ref()
+                    .map(|s| (s.title.as_str(), s.external_projects.len()))
+                    .unwrap_or(("", 0));
+                let (stage, risk) = dossier
+                    .as_ref()
+                    .map(|d| (d.stage.as_str(), d.risk_level.as_str()))
+                    .unwrap_or(("?", "?"));
+                let app_lbl = match (scope.as_ref(), dossier.as_ref(), approval.as_ref()) {
+                    (Some(s), Some(d), Some(a)) => {
+                        let h = compute_run_hash(s, d).unwrap_or_default();
+                        if a.dossier_sha256 == h {
+                            "APPROVED"
+                        } else {
+                            "STALE"
+                        }
+                    }
+                    _ => "PENDING",
+                };
+                println!("{marker} {id:<20} [{stage:<8}] [{risk:<8}] [{app_lbl:<8}] ext={ext_n}  {title}");
+            }
+            Ok(())
+        }
+
+        Commands::Use { task, dir } => {
+            let root = resolve_dir(dir)?;
+            let rdir = state::run_dir(&root, &task);
+            if !rdir.join("scope.json").exists() {
+                bail!("Run '{task}' does not exist in {}", rdir.display());
+            }
+            state::write_active_run(&root, &task)?;
+            println!("Active run switched to '{task}'");
+            Ok(())
+        }
+
+        Commands::Brief {
+            run,
+            repo,
+            all,
+            out,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let run_dir = state::run_dir(&root, &run_id);
+            let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+            let blast_path = run_dir.join("blast-radius.json");
+            let blast = if blast_path.exists() {
+                Some(state::read_json(&blast_path)?)
+            } else {
+                None
+            };
+
+            if all {
+                let briefs_dir = run_dir.join("briefs");
+                fs::create_dir_all(&briefs_dir)?;
+                let mut repos = vec!["primary".to_string()];
+                for ext in &scope.external_projects {
+                    repos.push(ext.name.clone());
+                }
+                for name in repos {
+                    let md = brief::build_repo_brief(&scope, blast.as_ref(), &name);
+                    let path = briefs_dir.join(format!("{name}.md"));
+                    fs::write(&path, md)?;
+                    println!("  + {}", path.display());
+                }
+                let db_path = run_dir.join("db-objects.json");
+                if db_path.exists() {
+                    let live_db: db::LiveDbReport = state::read_json(&db_path)?;
+                    let md = brief::build_database_brief(&scope, &live_db);
+                    let path = briefs_dir.join("database.md");
+                    fs::write(&path, md)?;
+                    println!("  + {}", path.display());
+                }
+                return Ok(());
+            }
+
+            let target = repo.unwrap_or_else(|| "primary".to_string());
+            let md = brief::build_repo_brief(&scope, blast.as_ref(), &target);
+            if let Some(p) = out {
+                if let Some(parent) = p.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(&p, &md)?;
+                println!("Wrote brief for '{target}' to {}", p.display());
+            } else {
+                print!("{md}");
+            }
+            Ok(())
+        }
+
+        Commands::Snapshot { action } => match action {
+            SnapshotAction::Before {
+                name,
+                cmd,
+                repo,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let (rec, _) = verify::capture_snapshot(
+                    &root,
+                    &run_id,
+                    "before",
+                    &name,
+                    &cmd,
+                    repo.as_deref(),
+                )?;
+                println!(
+                    "Captured BEFORE snapshot '{name}' (exit={}, json={})",
+                    rec.exit_code, rec.is_json
+                );
+                Ok(())
+            }
+            SnapshotAction::After {
+                name,
+                cmd,
+                repo,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let (rec, diff_opt) = verify::capture_snapshot(
+                    &root,
+                    &run_id,
+                    "after",
+                    &name,
+                    &cmd,
+                    repo.as_deref(),
+                )?;
+                println!(
+                    "Captured AFTER snapshot '{name}' (exit={}, json={})",
+                    rec.exit_code, rec.is_json
+                );
+                if let Some(d) = diff_opt {
+                    println!(
+                        "  diff: {}",
+                        if d.changed { "CHANGED" } else { "UNCHANGED" }
+                    );
+                }
+                Ok(())
+            }
+            SnapshotAction::Diff { name, run, dir } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let d = verify::compute_and_save_snapshot_diff(&root, &run_id, &name)?;
+                println!(
+                    "Snapshot '{name}': {} (before exit={}, after exit={})",
+                    if d.changed { "CHANGED" } else { "UNCHANGED" },
+                    d.before_exit_code,
+                    d.after_exit_code
+                );
+                for line in &d.diff_lines {
+                    let prefix = match line.kind.as_str() {
+                        "add" => "+",
+                        "del" => "-",
+                        _ => " ",
+                    };
+                    println!("{prefix}{}", line.text);
+                }
+                Ok(())
+            }
+        },
+
+        Commands::Verify { run, commands, dir } => {
+            let root = resolve_dir(dir)?;
+            let config = JujilinConfig::load_optional(&root)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let mut all_cmds = config.verification.commands.clone();
+            for c in commands {
+                all_cmds.push(c);
+            }
+            let record = verify::run_verify(&root, &run_id, &all_cmds)?;
+            println!(
+                "Verification {} ({} command(s), diff sha: {})",
+                if record.all_passed { "PASSED" } else { "FAILED" },
+                record.results.len(),
+                &record.diff_sha256[..record.diff_sha256.len().min(12)]
+            );
+            for r in &record.results {
+                println!(
+                    "  [exit={} | {}ms] {}",
+                    r.exit_code, r.duration_ms, r.command
+                );
+            }
+            if !record.all_passed {
+                bail!("One or more verification commands failed.");
+            }
+            Ok(())
+        }
+
+        Commands::Scan {
+            run,
+            symbols,
+            max_per_file,
+            max_total,
+            regex,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let run_dir = state::run_dir(&root, &run_id);
+            let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+
+            let mut all_symbols = scope.symbols.clone();
+            for sym in symbols {
+                if !all_symbols.contains(&sym) {
+                    all_symbols.push(sym);
+                }
+            }
+
+            if all_symbols.is_empty() {
+                bail!(
+                    "No symbols configured to scan. Pass --symbol <pattern> or add entities in jujilin.yaml."
+                );
+            }
+
+            let report = scanner::scan_scope(&scope, &all_symbols, max_per_file, max_total, regex)?;
+            state::write_json(&run_dir.join("blast-radius.json"), &report)?;
+
+            println!(
+                "Scanned {} repo(s) for {} pattern(s): {} match(es), {} SQL finding(s), {} contract finding(s){}",
+                report.repos_scanned,
+                report.symbols.len(),
+                report.total_matches,
+                report.sql_findings.len(),
+                report.contract_findings.len(),
+                if report.truncated { " (truncated)" } else { "" }
+            );
+            for warn in &report.warnings {
+                eprintln!("warning: {warn}");
+            }
+            println!("  saved: {}", run_dir.join("blast-radius.json").display());
+            Ok(())
+        }
+
+        Commands::Validate { run, stage, dir } => {
+            let root = resolve_dir(dir)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let run_dir = state::run_dir(&root, &run_id);
+            let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+            let dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+
+            let errors = schema::validate_dossier(&scope, &dossier, stage);
+            if errors.is_empty() {
+                let hash = compute_run_hash(&scope, &dossier)?;
+                println!(
+                    "OK: run '{}' is valid for stage '{}' (sha: {})",
+                    run_id,
+                    stage.as_str(),
+                    &hash[..12]
+                );
+                Ok(())
+            } else {
+                eprintln!(
+                    "Validation failed for run '{}' (stage '{}'):",
+                    run_id,
+                    stage.as_str()
+                );
+                for err in &errors {
+                    eprintln!("  - {err}");
+                }
+                bail!("{} validation error(s)", errors.len());
+            }
+        }
+
+        Commands::Render {
+            run,
+            stage,
+            logo,
+            favicon,
+            out,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let config = JujilinConfig::load_optional(&root)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let run_dir = state::run_dir(&root, &run_id);
+            let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+            let dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+            let blast_path = run_dir.join("blast-radius.json");
+            let blast = if blast_path.exists() {
+                Some(state::read_json(&blast_path)?)
+            } else {
+                None
+            };
+
+            let resolved_branding = branding::resolve_branding(
+                &root,
+                config.branding.as_ref(),
+                logo.as_deref(),
+                favicon.as_deref(),
+            )?;
+
+            let diff_bundle = diff::collect_diffs(&scope)?;
+            let dossier_hash = compute_run_hash(&scope, &dossier)?;
+            let approval = state::read_optional_json::<Approval>(&run_dir.join("approval.json"))?;
+            let snapshots = verify::load_snapshot_diffs(&root, &run_id);
+            let db_path = run_dir.join("db-objects.json");
+            let live_db: Option<db::LiveDbReport> = if db_path.exists() {
+                Some(state::read_json(&db_path)?)
+            } else {
+                None
+            };
+
+            let html = renderer::render_html(&renderer::RenderContext {
+                scope: &scope,
+                dossier: &dossier,
+                blast: blast.as_ref(),
+                live_db: live_db.as_ref(),
+                diffs: &diff_bundle,
+                snapshots: &snapshots,
+                branding: &resolved_branding,
+                stage,
+                dossier_sha: &dossier_hash,
+                approval: approval.as_ref(),
+                config_project_name: &config.display_project_name(&root),
+            });
+
+            let out_path = out.unwrap_or_else(|| match stage {
+                Stage::PreEdit => run_dir.join("01-pre-edit-review.html"),
+                Stage::Final => run_dir.join("02-final-verification.html"),
+            });
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&out_path, html)
+                .with_context(|| format!("Failed to write HTML report {}", out_path.display()))?;
+
+            let mut meta = state::read_optional_json::<RenderMeta>(&run_dir.join("render-meta.json"))?
+                .unwrap_or_default();
+            let now = chrono::Utc::now().to_rfc3339();
+            match stage {
+                Stage::PreEdit => {
+                    meta.pre_edit_html = Some(out_path.to_string_lossy().to_string());
+                    meta.pre_edit_sha = Some(dossier_hash.clone());
+                    meta.pre_edit_rendered_at = Some(now);
+                }
+                Stage::Final => {
+                    meta.final_html = Some(out_path.to_string_lossy().to_string());
+                    meta.final_sha = Some(dossier_hash.clone());
+                    meta.final_diff_sha = Some(diff_bundle.diff_sha256.clone());
+                    meta.final_rendered_at = Some(now);
+                }
+            }
+            state::write_json(&run_dir.join("render-meta.json"), &meta)?;
+
+            println!("Rendered {} report:", stage.as_str());
+            println!("  file:     {}", out_path.display());
+            println!("  sha:      {}", &dossier_hash[..12]);
+            println!(
+                "  branding: {} (primary={}, accent={})",
+                resolved_branding.source,
+                resolved_branding.primary,
+                resolved_branding.accent
+            );
+            println!(
+                "  diffs:    {} file(s) (+{} / -{})",
+                diff_bundle.files.len(),
+                diff_bundle.total_additions,
+                diff_bundle.total_deletions
+            );
+            Ok(())
+        }
+
+        Commands::Approve {
+            run,
+            sha,
+            by,
+            note,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let run_dir = state::run_dir(&root, &run_id);
+            let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+            let dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+
+            let errors = schema::validate_dossier(&scope, &dossier, Stage::PreEdit);
+            if !errors.is_empty() {
+                eprintln!("Cannot approve run '{run_id}': pre-edit validation failed:");
+                for err in &errors {
+                    eprintln!("  - {err}");
+                }
+                bail!("Fix validation errors before approving.");
+            }
+
+            let actual_hash = compute_run_hash(&scope, &dossier)?;
+            if let Some(expected) = sha {
+                let expected = expected.trim().to_lowercase();
+                if expected.len() < 8 || !actual_hash.starts_with(&expected) {
+                    bail!(
+                        "SHA mismatch: expected '{expected}', current dossier hash is '{}'. Re-render and inspect the latest HTML report before approving.",
+                        &actual_hash[..12]
+                    );
+                }
+            }
+
+            let approval = Approval {
+                task_id: run_id.clone(),
+                dossier_sha256: actual_hash.clone(),
+                approved_by: by.unwrap_or_else(|| "human".to_string()),
+                approved_at: chrono::Utc::now().to_rfc3339(),
+                note: note.unwrap_or_default(),
+            };
+            state::write_json(&run_dir.join("approval.json"), &approval)?;
+
+            println!("Approved run '{run_id}' (sha: {})", &actual_hash[..12]);
+            println!("  by: {}", approval.approved_by);
+            Ok(())
+        }
+
+        Commands::Status { run, dir } => {
+            let root = resolve_dir(dir)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let run_dir = state::run_dir(&root, &run_id);
+            let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+            let dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+            let hash = compute_run_hash(&scope, &dossier)?;
+            let pre_errors = schema::validate_dossier(&scope, &dossier, Stage::PreEdit);
+            let final_errors = schema::validate_dossier(&scope, &dossier, Stage::Final);
+            let approval = state::read_optional_json::<Approval>(&run_dir.join("approval.json"))?;
+            let meta = state::read_optional_json::<RenderMeta>(&run_dir.join("render-meta.json"))?;
+
+            println!("Run:       {} — {}", scope.task_id, scope.title);
+            println!("Project:   {}", scope.project_name);
+            println!("Stage:     {}", dossier.stage);
+            println!("Risk:      {}", dossier.risk_level);
+            println!("Hash:      {} ({})", &hash[..12], hash);
+            println!(
+                "External:  {} repo(s) in scope, {} checked",
+                scope.external_projects.len(),
+                dossier
+                    .external_impacts
+                    .iter()
+                    .filter(|e| e.checked)
+                    .count()
+            );
+            println!(
+                "Pre-edit:  {}",
+                if pre_errors.is_empty() {
+                    "VALID".to_string()
+                } else {
+                    format!("INVALID ({} errors)", pre_errors.len())
+                }
+            );
+            println!(
+                "Final:     {}",
+                if final_errors.is_empty() {
+                    "VALID".to_string()
+                } else {
+                    format!("INVALID ({} errors)", final_errors.len())
+                }
+            );
+            match approval {
+                Some(a) if a.dossier_sha256 == hash => {
+                    println!("Approval:  APPROVED by {} at {}", a.approved_by, a.approved_at);
+                }
+                Some(a) => {
+                    println!(
+                        "Approval:  STALE (approved sha {}, current {})",
+                        &a.dossier_sha256[..12],
+                        &hash[..12]
+                    );
+                }
+                None => println!("Approval:  PENDING"),
+            }
+            if let Some(m) = meta {
+                if let Some(p) = m.pre_edit_html {
+                    println!("HTML(pre): {p}");
+                }
+                if let Some(p) = m.final_html {
+                    println!("HTML(fin): {p}");
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Doctor { dir } => {
+            let root = resolve_dir(dir)?;
+            let checks = doctor::run_doctor(&root);
+            let mut failed = 0usize;
+            for c in &checks {
+                println!("[{:<4}] {:<18} {}", c.status.label(), c.name, c.detail);
+                if c.status == doctor::CheckStatus::Fail {
+                    failed += 1;
+                }
+            }
+            if failed > 0 {
+                bail!("{failed} doctor check(s) failed.");
+            }
+            Ok(())
+        }
+
+        Commands::Schema => {
+            let doc = serde_json::json!({
+                "stage": "pre-edit | final",
+                "risk_level": "LOW | MEDIUM | HIGH | CRITICAL",
+                "problem": {
+                    "summary": "Short one-line summary",
+                    "description": "Exact bug or requirement description (no TODO/placeholder)",
+                    "acceptance_criteria": ["Verifiable acceptance criterion"]
+                },
+                "workflow_map": {
+                    "entry_point": "Route, form, RPC, job, or CLI command",
+                    "mermaid": "Optional Mermaid flowchart source",
+                    "steps": [
+                        {
+                            "order": 1,
+                            "layer": "entry | validation | domain | persistence | event",
+                            "component": "ComponentName.method",
+                            "location": "path/to/file:line",
+                            "inputs": "Incoming parameters / payload",
+                            "defaults_and_transforms": "Defaults applied and transformations",
+                            "outputs_and_side_effects": "DB writes, triggers, events, HTTP calls"
+                        }
+                    ]
+                },
+                "diagnostic": {
+                    "root_cause": "Why the current behavior happens",
+                    "current_behavior_proof": "Repro steps, trace, query output, or failing test",
+                    "evidence": [
+                        {
+                            "title": "Evidence title",
+                            "kind": "trace | query | log | test",
+                            "location": "path/to/file:line",
+                            "content": "Raw excerpt"
+                        }
+                    ]
+                },
+                "proposed_fix": {
+                    "strategy": "Minimal change rationale",
+                    "files_to_modify": ["path/to/file"],
+                    "proposed_patch": "Optional unified diff preview before editing",
+                    "rollback_plan": "How to revert safely"
+                },
+                "external_impacts": [
+                    {
+                        "project": "Must match every name in scope.json external_projects",
+                        "checked": true,
+                        "coupling": "db:table | http:/path | event:name | proto:Service",
+                        "risk": "LOW | MEDIUM | HIGH | CRITICAL",
+                        "analysis": "Required non-empty impact analysis",
+                        "references": ["path/to/file:line"],
+                        "action_required": "None | required follow-up"
+                    }
+                ],
+                "edge_cases": [
+                    {
+                        "id": "EC-01",
+                        "category": "defaults | validation | concurrency | triggers | contract",
+                        "title": "Short edge-case title",
+                        "severity": "LOW | MEDIUM | HIGH | CRITICAL",
+                        "scenario": "When could this fail or behave unexpectedly?",
+                        "mitigation": "How the fix handles or prevents it",
+                        "status": "needs_human_check | mitigated | verified | out_of_scope",
+                        "resolution_note": "Required for final stage if status is needs_human_check"
+                    }
+                ],
+                "verification": {
+                    "commands_run": [
+                        {
+                            "command": "Populated automatically by `jujilin verify`",
+                            "exit_code": 0,
+                            "stdout_excerpt": "Captured output",
+                            "duration_ms": 0,
+                            "verified_diff_sha": "sha256"
+                        }
+                    ],
+                    "behavioral_checks": [
+                        {
+                            "name": "Before/after characterization check",
+                            "before": "Observed baseline",
+                            "after": "Observed post-fix",
+                            "passed": true
+                        }
+                    ]
+                }
+            });
+            println!("{}", serde_json::to_string_pretty(&doc)?);
+            Ok(())
+        }
+
+        Commands::Db { action } => match action {
+            DbAction::Inspect {
+                run,
+                engine,
+                dsn,
+                dsn_env,
+                name,
+                schemas,
+                all_objects,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+
+                let mut targets = config.databases.clone();
+                if let Some(eng) = engine {
+                    targets.push(DatabaseConfig {
+                        name: name.unwrap_or_else(|| format!("adhoc-{eng}")),
+                        engine: eng,
+                        dsn,
+                        dsn_env,
+                        schemas,
+                    });
+                }
+                if targets.is_empty() {
+                    bail!(
+                        "No databases configured. Add `databases:` in jujilin.yaml or pass --engine <sqlite|postgres|mysql|mssql|oracle> --dsn/--dsn-env."
+                    );
+                }
+
+                let report = db::inspect_databases(&root, &targets, &scope.symbols, all_objects);
+                state::write_json(&run_dir.join("db-objects.json"), &report)?;
+                println!(
+                    "Inspected {} database(s): {} object(s) matched",
+                    report.databases_inspected,
+                    report.objects.len()
+                );
+                for w in &report.warnings {
+                    eprintln!("warning: {w}");
+                }
+                println!("  saved: {}", run_dir.join("db-objects.json").display());
+                Ok(())
+            }
+        },
+
+        Commands::Portal {
+            out,
+            logo,
+            favicon,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let config = JujilinConfig::load_optional(&root)?;
+            let resolved_branding = branding::resolve_branding(
+                &root,
+                config.branding.as_ref(),
+                logo.as_deref(),
+                favicon.as_deref(),
+            )?;
+            let html = portal::render_portal_html(
+                &root,
+                &resolved_branding,
+                &config.display_project_name(&root),
+            )?;
+            let out_path = out.unwrap_or_else(|| state::state_root(&root).join("index.html"));
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&out_path, html)?;
+            println!("Rendered portal: {}", out_path.display());
+            Ok(())
+        }
+
+        Commands::Open {
+            run,
+            stage,
+            portal: open_portal,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let target = if open_portal {
+                let p = state::state_root(&root).join("index.html");
+                if !p.exists() {
+                    let config = JujilinConfig::load_optional(&root)?;
+                    let resolved_branding =
+                        branding::resolve_branding(&root, config.branding.as_ref(), None, None)?;
+                    let html = portal::render_portal_html(
+                        &root,
+                        &resolved_branding,
+                        &config.display_project_name(&root),
+                    )?;
+                    fs::create_dir_all(state::state_root(&root))?;
+                    fs::write(&p, html)?;
+                }
+                p
+            } else {
+                let run_id = resolve_run_id(&root, run)?;
+                let rdir = state::run_dir(&root, &run_id);
+                let p = match stage {
+                    Stage::PreEdit => rdir.join("01-pre-edit-review.html"),
+                    Stage::Final => rdir.join("02-final-verification.html"),
+                };
+                if !p.exists() {
+                    bail!(
+                        "Report {} does not exist yet. Run `jujilin render --run {} --stage {}` first.",
+                        p.display(),
+                        run_id,
+                        stage.as_str()
+                    );
+                }
+                p
+            };
+            let opened = portal::open_in_browser(&target)?;
+            println!("Opened {}", opened.display());
+            Ok(())
+        }
+
+        Commands::Gate { .. } => unreachable!("handled in main"),
+    }
+}
+
+fn resolve_external_path(root: &Path, raw: &str) -> PathBuf {
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(p)
+    }
+}

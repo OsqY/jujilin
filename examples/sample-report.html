@@ -1,0 +1,1589 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-sidebar="open" data-view="book">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ord-142 — Preserve existing fields when PATCH omits optional keys | orders-platform</title>
+<link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAABACAYAAADS1n9/AAADoElEQVR4Ae3AA6AkWZbG8f937o3IzKdyS2Oubdu2bdu2bdu2bWmMnpZKr54yMyLu+Xa3anqmhztr1a/a5qr/twiu+v+M4Kr/zwiu+v+M4Kr/zwiu+v+M4Kr/zwiu+v+M4Kr/zwiu+v+M4Kr/zwj+mx3/pI8yV/13IfhvdPyTPsoAxz/po8xV/x0I/psc/6SPMg9w/JM+ylz1X43gv8HxT/oo83wc/6SPMlf9VyL4L3b8kz7KvBDHP+mjzFX/VQj+Cx3/pI8yL4Ljn/RR5qr/CgT/RY5/0keZf4Xjn/RR5qr/bAT/BY5/0keZf4Pjn/RR5qr/TAT/yY5/0keZf4fjn/RR5qr/LAT/iY5/0keZ/wDHP+mjzFX/GQj+kxz/pI8y/4GOf9JHmav+oyHb/Ec7/kkfZf6T7H7J14j/RGffZdv8L3Hmh/bFvw/Bf7Djn/RR5j/R8U/6KHPVfxSC/0DHP+mjzH+B45/0Ueaq/wgE/0GOf9JHmf9Cxz/po8xV/14E/wGOf9JHmf8Gxz/po8xV/x4E/07HP+mjzH+j45/0UeaqfyuCf4fjn/RR5n+A45/0UeaqfwuCf6Pjn/RR5n+Q45/0Ueaqfy2Cf4Pjn/RR5n+g45/0Ueaqfw2Cf6Xjn/RR5n+w45/0UeaqFxXBv8LxT/oo87/A8U/6KHPVi4LgX2H3S75G/C+w+yVfI656URD8K+1+ydeI/8F2v+RrxFUvKoJ/g90v+RrxP9Dul3yNuOpfg+DfaPdLvkb8D7L7JV8jrvrXIvh32P2SrxH/A+x+ydeIq/4tCP6ddr/ka8R/o90v+Rpx1b8VwX+A3S/5GvHfYPdLvkZc9e9B8B9k90u+RvwX2v2SrxFX/XsR/Afa/ZKvEf8Fdr/ka8RV/xEI/oPtfsnXiP9Eu1/yNeKq/yjINv8Zjn/SR5n/YLtf8jXiqv9IBP9Jdr/ka8R/oN0v+Rpx1X80gv9Eu1/yNeI/wO6XfI246j8DwX+y3S/5GvHvsPslXyOu+s9C8F9g90u+Rvwb7H7J14ir/jMR/BfZ/ZKvEf8Ku1/yNeKq/2wE/4V2v+RrxItg90u+Rlz1X4Hgv9jul3yNeCF2v+RrxFX/VQj+G+x+ydeI52P3S75GXPVfieC/ye6XfI14gN0v+Rpx1X81gv9Gu1/yNQLY/ZKvEVf9d0C2uer/LYKr/j8juOr/M4Kr/j8juOr/M4Kr/j8juOr/M4Kr/j8juOr/M4Kr/j/jHwExDbpp93vb+wAAAABJRU5ErkJggg==">
+<style>
+:root {
+  --primary: #ea580c;
+  --accent: #11776f;
+  --primary-text-light: #cd4d0b;
+  --primary-text-dark: #ea580c;
+  --on-primary: #0f172a;
+  --on-accent: #ffffff;
+  --primary-soft-light: rgba(234, 88, 12, 0.10);
+  --primary-soft-dark: rgba(234, 88, 12, 0.18);
+  --surface-light: #ffffff;
+  --surface-dark: #111827;
+  --bg-light: #f8fafc;
+  --bg-dark: #0b1120;
+  --text-light: #0f172a;
+  --text-dark: #e2e8f0;
+}
+:root {
+  --sidebar-width: 290px;
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --surface-muted: #f1f5f9;
+  --text: var(--text-light);
+  --text-muted: #475569;
+  --border: #e2e8f0;
+  --accent-text: var(--primary-text-light);
+  --primary-soft: var(--primary-soft-light);
+  --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --add-bg: #ecfdf5;
+  --add-line: #d1fae5;
+  --add-text: #065f46;
+  --del-bg: #fef2f2;
+  --del-line: #fee2e2;
+  --del-text: #991b1b;
+  --ok: #059669;
+  --ok-soft: #d1fae5;
+  --warn: #d97706;
+  --warn-soft: #fef3c7;
+  --bad: #dc2626;
+  --bad-soft: #fee2e2;
+  --info: #0284c7;
+  --info-soft: #e0f2fe;
+}
+
+:root[data-theme="dark"] {
+  --bg: var(--bg-dark);
+  --surface: var(--surface-dark);
+  --surface-muted: #1e293b;
+  --text: var(--text-dark);
+  --text-muted: #94a3b8;
+  --border: #263348;
+  --accent-text: var(--primary-text-dark);
+  --primary-soft: var(--primary-soft-dark);
+  --shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --add-bg: rgba(16, 185, 129, 0.14);
+  --add-line: rgba(16, 185, 129, 0.22);
+  --add-text: #6ee7b7;
+  --del-bg: rgba(239, 68, 68, 0.15);
+  --del-line: rgba(239, 68, 68, 0.24);
+  --del-text: #fca5a5;
+  --ok: #34d399;
+  --ok-soft: rgba(16, 185, 129, 0.18);
+  --warn: #fbbf24;
+  --warn-soft: rgba(245, 158, 11, 0.2);
+  --bad: #f87171;
+  --bad-soft: rgba(239, 68, 68, 0.2);
+  --info: #38bdf8;
+  --info-soft: rgba(14, 165, 233, 0.18);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.55;
+}
+
+code, pre, .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* ---------- mdBook Shell ---------- */
+
+.book-shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
+  height: 100vh;
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  transition: width 0.2s ease, min-width 0.2s ease, transform 0.2s ease;
+  z-index: 60;
+}
+
+:root[data-sidebar="collapsed"] .sidebar {
+  width: 0;
+  min-width: 0;
+  border-right: 0;
+  overflow: hidden;
+}
+
+.sidebar-header {
+  padding: 16px 16px 12px;
+  border-top: 4px solid var(--primary);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.brand-logo {
+  max-height: 36px;
+  max-width: 160px;
+  object-fit: contain;
+  border-radius: 6px;
+  align-self: flex-start;
+}
+
+.sidebar-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brand-name {
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.sidebar-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.sidebar-search {
+  padding: 10px 12px 6px;
+}
+
+.toc-search-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+}
+
+.toc-search-input:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.sidebar-nav {
+  flex: 1;
+  padding: 6px 10px 16px;
+  overflow-y: auto;
+}
+
+.chapter-list, .sub-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.toc-item {
+  margin-bottom: 2px;
+}
+
+.toc-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.toc-toggle, .toc-toggle-spacer {
+  width: 22px;
+  height: 26px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toc-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  transition: transform 0.15s ease, background 0.15s ease;
+  transform: rotate(90deg);
+}
+
+.toc-toggle:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.toc-item.collapsed .toc-toggle {
+  transform: rotate(0deg);
+}
+
+.toc-item.collapsed .sub-list {
+  display: none;
+}
+
+.toc-link {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 500;
+  line-height: 1.3;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.toc-link:hover {
+  background: var(--surface-muted);
+  color: var(--accent-text);
+}
+
+.toc-link.active {
+  background: var(--primary-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.toc-num {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  min-width: 16px;
+}
+
+.toc-link.active .toc-num {
+  color: var(--accent-text);
+}
+
+.toc-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toc-count {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+.toc-link.active .toc-count {
+  background: var(--surface);
+  color: var(--accent-text);
+}
+
+.sub-list {
+  margin: 2px 0 6px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sub-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-decoration: none;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub-link:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.sub-meta {
+  font-size: 0.68rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.sidebar-footer {
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 0.76rem;
+}
+
+.swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  display: inline-block;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+/* ---------- Main Book Pane ---------- */
+
+.book-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  border-top: 4px solid var(--primary);
+  box-shadow: var(--shadow);
+}
+
+.topbar-inner {
+  padding: 10px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.doc-title {
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.book-content {
+  flex: 1;
+  max-width: 980px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px 28px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+:root[data-view="book"] .chapter {
+  display: none;
+}
+
+:root[data-view="book"] .chapter.active {
+  display: block;
+}
+
+:root[data-view="scroll"] .chapter {
+  display: block;
+}
+
+:root[data-view="scroll"] .chapter-pager {
+  display: none;
+}
+
+/* ---------- Chapter Pager ---------- */
+
+.chapter-pager {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.pager-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 12px 16px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-shadow: var(--shadow);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pager-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--surface-muted);
+}
+
+.pager-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pager-next {
+  text-align: right;
+  align-items: flex-end;
+}
+
+.pager-dir {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-text);
+}
+
+.pager-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+/* ---------- Badges & Buttons ---------- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.badge-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.badge-accent {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.badge-soft {
+  background: var(--primary-soft);
+  color: var(--accent-text);
+}
+
+.badge-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.badge-bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.badge-info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn:hover {
+  background: var(--surface-muted);
+  border-color: var(--primary);
+}
+
+.icon-btn {
+  padding: 5px 10px;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+
+.btn-primary:hover {
+  opacity: 0.92;
+  background: var(--primary);
+}
+
+/* ---------- Cards & Content ---------- */
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.kpi-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.kpi-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.kpi-value {
+  font-size: 1.32rem;
+  font-weight: 800;
+  margin-top: 3px;
+  color: var(--text);
+}
+
+.kpi-sub {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+section.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: var(--shadow);
+}
+
+section.card > h2 {
+  margin: 0 0 14px;
+  font-size: 1.12rem;
+  font-weight: 800;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.section-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--primary-soft);
+  color: var(--accent-text);
+  font-size: 0.78rem;
+  margin-right: 8px;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.flow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.workflow-svg-wrap {
+  overflow-x: auto;
+  padding: 6px 2px 12px;
+  margin-bottom: 10px;
+}
+
+.workflow-svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+
+.flow-step {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--bg);
+}
+
+.flow-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.flow-step-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
+.code-block {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  overflow-x: auto;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  align-items: center;
+}
+
+.filter-input {
+  flex: 1 1 220px;
+  min-width: 180px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 7px 11px;
+  font-size: 0.86rem;
+}
+
+.pill-btn {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pill-btn.active {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.87rem;
+}
+
+th, td {
+  text-align: left;
+  padding: 10px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: var(--surface-muted);
+}
+
+.edge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.edge-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edge-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diff-file {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.diff-file-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: var(--surface-muted);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.diff-file-body {
+  overflow-x: auto;
+}
+
+.diff-file.collapsed .diff-file-body {
+  display: none;
+}
+
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.diff-table td {
+  padding: 1px 8px;
+  border-bottom: none;
+  white-space: pre;
+}
+
+.diff-hunk {
+  background: var(--primary-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.diff-ln {
+  width: 46px;
+  text-align: right;
+  color: var(--text-muted);
+  user-select: none;
+  opacity: 0.75;
+}
+
+.diff-add {
+  background: var(--add-bg);
+  color: var(--add-text);
+}
+
+.diff-add .diff-ln {
+  background: var(--add-line);
+}
+
+.diff-del {
+  background: var(--del-bg);
+  color: var(--del-text);
+}
+
+.diff-del .diff-ln {
+  background: var(--del-line);
+}
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.checklist label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.approve-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  border: 1px solid var(--border);
+}
+
+.approve-cmd {
+  flex: 1 1 320px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  overflow-x: auto;
+}
+
+.evidence-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-top: 10px;
+  background: var(--bg);
+}
+
+footer.footer {
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  padding: 12px 20px 28px;
+}
+
+/* ---------- Mobile Responsive Drawer ---------- */
+
+@media (max-width: 900px) {
+  .sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--sidebar-width);
+    min-width: var(--sidebar-width);
+    transform: translateX(0);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  }
+
+  :root[data-sidebar="collapsed"] .sidebar {
+    width: var(--sidebar-width);
+    min-width: var(--sidebar-width);
+    transform: translateX(-100%);
+    box-shadow: none;
+  }
+
+  :root[data-sidebar="open"] .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    z-index: 50;
+  }
+
+  .book-content {
+    padding: 16px 14px 32px;
+  }
+
+  .chapter-pager {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Print ---------- */
+
+@media print {
+  .sidebar, .sidebar-backdrop, .chapter-pager, .btn, .filter-bar {
+    display: none !important;
+  }
+  .topbar {
+    position: static;
+    box-shadow: none;
+  }
+  .chapter {
+    display: block !important;
+    break-inside: avoid;
+    box-shadow: none;
+  }
+  .book-content {
+    max-width: 100%;
+    padding: 12px 0;
+  }
+}
+
+</style>
+</head>
+<body>
+<div class="book-shell">
+<aside id="sidebar" class="sidebar" aria-label="Book navigation">
+<div class="sidebar-header">
+<img class="brand-logo" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAABACAYAAADS1n9/AAADoElEQVR4Ae3AA6AkWZbG8f937o3IzKdyS2Oubdu2bdu2bdu2bWmMnpZKr54yMyLu+Xa3anqmhztr1a/a5qr/twiu+v+M4Kr/zwiu+v+M4Kr/zwiu+v+M4Kr/zwiu+v+M4Kr/zwiu+v+M4Kr/zwj+mx3/pI8yV/13IfhvdPyTPsoAxz/po8xV/x0I/psc/6SPMg9w/JM+ylz1X43gv8HxT/oo83wc/6SPMlf9VyL4L3b8kz7KvBDHP+mjzFX/VQj+Cx3/pI8yL4Ljn/RR5qr/CgT/RY5/0keZf4Xjn/RR5qr/bAT/BY5/0keZf4Pjn/RR5qr/TAT/yY5/0keZf4fjn/RR5qr/LAT/iY5/0keZ/wDHP+mjzFX/GQj+kxz/pI8y/4GOf9JHmav+oyHb/Ec7/kkfZf6T7H7J14j/RGffZdv8L3Hmh/bFvw/Bf7Djn/RR5j/R8U/6KHPVfxSC/0DHP+mjzH+B45/0Ueaq/wgE/0GOf9JHmf9Cxz/po8xV/14E/wGOf9JHmf8Gxz/po8xV/x4E/07HP+mjzH+j45/0UeaqfyuCf4fjn/RR5n+A45/0UeaqfwuCf6Pjn/RR5n+Q45/0Ueaqfy2Cf4Pjn/RR5n+g45/0Ueaqfw2Cf6Xjn/RR5n+w45/0UeaqFxXBv8LxT/oo87/A8U/6KHPVi4LgX2H3S75G/C+w+yVfI656URD8K+1+ydeI/8F2v+RrxFUvKoJ/g90v+RrxP9Dul3yNuOpfg+DfaPdLvkb8D7L7JV8jrvrXIvh32P2SrxH/A+x+ydeIq/4tCP6ddr/ka8R/o90v+Rpx1b8VwX+A3S/5GvHfYPdLvkZc9e9B8B9k90u+RvwX2v2SrxFX/XsR/Afa/ZKvEf8Fdr/ka8RV/xEI/oPtfsnXiP9Eu1/yNeKq/yjINv8Zjn/SR5n/YLtf8jXiqv9IBP9Jdr/ka8R/oN0v+Rpx1X80gv9Eu1/yNeI/wO6XfI246j8DwX+y3S/5GvHvsPslXyOu+s9C8F9g90u+Rvwb7H7J14ir/jMR/BfZ/ZKvEf8Ku1/yNeKq/2wE/4V2v+RrxItg90u+Rlz1X4Hgv9jul3yNeCF2v+RrxFX/VQj+G+x+ydeI52P3S75GXPVfieC/ye6XfI14gN0v+Rpx1X81gv9Gu1/yNQLY/ZKvEVf9d0C2uer/LYKr/j8juOr/M4Kr/j8juOr/M4Kr/j8juOr/M4Kr/j8juOr/M4Kr/j/jHwExDbpp93vb+wAAAABJRU5ErkJggg==" alt="orders-platform logo">
+<div class="sidebar-brand"><span class="brand-name">orders-platform</span><div class="sidebar-meta"><span class="mono">ord-142</span> · <span class="mono">sha:432fa5c435e9</span></div></div>
+</div>
+<div class="sidebar-search"><input id="toc-search" class="toc-search-input" type="search" placeholder="Filter chapters &amp; files..." aria-label="Filter chapters and files"></div>
+<nav class="sidebar-nav"><ol class="chapter-list">
+<li class="toc-item" data-toc-chapter="overview">
+<div class="toc-row">
+<span class="toc-toggle-spacer" aria-hidden="true"></span>
+<a class="toc-link" href="#overview" data-nav-chapter="overview"><span class="toc-num">1.</span><span class="toc-label">Overview &amp; Problem</span>
+</a></div>
+</li>
+<li class="toc-item" data-toc-chapter="workflow">
+<div class="toc-row">
+<button type="button" class="toc-toggle" data-toc-toggle aria-expanded="true" aria-label="Toggle Workflow &amp; Data Flow sub-items">▸</button>
+<a class="toc-link" href="#workflow" data-nav-chapter="workflow"><span class="toc-num">2.</span><span class="toc-label">Workflow &amp; Data Flow</span>
+<span class="toc-count">2</span></a></div>
+<ol class="sub-list">
+<li class="sub-item"><a class="sub-link" href="#step-0" data-nav-chapter="workflow">Step 1: OrderController.patch <span class="sub-meta">http</span></a></li>
+<li class="sub-item"><a class="sub-link" href="#step-1" data-nav-chapter="workflow">Step 2: OrderService.apply_patch <span class="sub-meta">domain</span></a></li>
+</ol>
+</li>
+<li class="toc-item" data-toc-chapter="diagnostic">
+<div class="toc-row">
+<button type="button" class="toc-toggle" data-toc-toggle aria-expanded="true" aria-label="Toggle Diagnostic &amp; Proof sub-items">▸</button>
+<a class="toc-link" href="#diagnostic" data-nav-chapter="diagnostic"><span class="toc-num">3.</span><span class="toc-label">Diagnostic &amp; Proof</span>
+<span class="toc-count">1</span></a></div>
+<ol class="sub-list">
+<li class="sub-item"><a class="sub-link" href="#evidence-0" data-nav-chapter="diagnostic">Captured before/after row state <span class="sub-meta">trace</span></a></li>
+</ol>
+</li>
+<li class="toc-item" data-toc-chapter="impact">
+<div class="toc-row">
+<button type="button" class="toc-toggle" data-toc-toggle aria-expanded="true" aria-label="Toggle Cross-Project Impact sub-items">▸</button>
+<a class="toc-link" href="#impact" data-nav-chapter="impact"><span class="toc-num">4.</span><span class="toc-label">Cross-Project Impact</span>
+<span class="toc-count">6</span></a></div>
+<ol class="sub-list">
+<li class="sub-item"><a class="sub-link" href="#ext-0" data-nav-chapter="impact">notification-worker <span class="sub-meta">LOW</span></a></li>
+<li class="sub-item"><a class="sub-link" href="#ext-1" data-nav-chapter="impact">reporting-sync <span class="sub-meta">LOW</span></a></li>
+<li class="sub-item"><a class="sub-link" href="#blast-radius" data-nav-chapter="impact">Blast-Radius Hits <span class="sub-meta">3</span></a></li>
+<li class="sub-item"><a class="sub-link" href="#structural-findings" data-nav-chapter="impact">SQL &amp; Contract Findings <span class="sub-meta">3</span></a></li>
+<li class="sub-item"><a class="sub-link" href="#call-graph" data-nav-chapter="impact">Call-Graph Callers <span class="sub-meta">2</span></a></li>
+<li class="sub-item"><a class="sub-link" href="#live-db-objects" data-nav-chapter="impact">Live DB Objects <span class="sub-meta">3</span></a></li>
+</ol>
+</li>
+<li class="toc-item" data-toc-chapter="edge-cases">
+<div class="toc-row">
+<button type="button" class="toc-toggle" data-toc-toggle aria-expanded="true" aria-label="Toggle Edge Cases &amp; Invariants sub-items">▸</button>
+<a class="toc-link" href="#edge-cases" data-nav-chapter="edge-cases"><span class="toc-num">5.</span><span class="toc-label">Edge Cases &amp; Invariants</span>
+<span class="toc-count">2</span></a></div>
+<ol class="sub-list">
+<li class="sub-item"><a class="sub-link" href="#edge-0" data-nav-chapter="edge-cases">EC-01: Explicit zero vs omitted key <span class="sub-meta">HIGH</span></a></li>
+<li class="sub-item"><a class="sub-link" href="#edge-1" data-nav-chapter="edge-cases">EC-02: Explicit null payload value <span class="sub-meta">MEDIUM</span></a></li>
+</ol>
+</li>
+<li class="toc-item" data-toc-chapter="diffs">
+<div class="toc-row">
+<button type="button" class="toc-toggle" data-toc-toggle aria-expanded="true" aria-label="Toggle Proposed Fix &amp; Code Diffs sub-items">▸</button>
+<a class="toc-link" href="#diffs" data-nav-chapter="diffs"><span class="toc-num">6.</span><span class="toc-label">Proposed Fix &amp; Code Diffs</span>
+<span class="toc-count">2</span></a></div>
+<ol class="sub-list">
+<li class="sub-item"><a class="sub-link" href="#diff-file-0" data-nav-chapter="diffs">src/orders/dto.rs <span class="sub-meta">+1/-2</span></a></li>
+<li class="sub-item"><a class="sub-link" href="#diff-file-1" data-nav-chapter="diffs">src/orders/service.rs <span class="sub-meta">+3/-1</span></a></li>
+</ol>
+</li>
+<li class="toc-item" data-toc-chapter="verification">
+<div class="toc-row">
+<button type="button" class="toc-toggle" data-toc-toggle aria-expanded="true" aria-label="Toggle Verification Evidence sub-items">▸</button>
+<a class="toc-link" href="#verification" data-nav-chapter="verification"><span class="toc-num">7.</span><span class="toc-label">Verification Evidence</span>
+<span class="toc-count">1</span></a></div>
+<ol class="sub-list">
+<li class="sub-item"><a class="sub-link" href="#snapshots" data-nav-chapter="verification">Characterization Snapshots <span class="sub-meta">1</span></a></li>
+</ol>
+</li>
+<li class="toc-item" data-toc-chapter="signoff">
+<div class="toc-row">
+<span class="toc-toggle-spacer" aria-hidden="true"></span>
+<a class="toc-link" href="#signoff" data-nav-chapter="signoff"><span class="toc-num">8.</span><span class="toc-label">Human Sign-Off</span>
+</a></div>
+</li>
+</ol></nav>
+<div class="sidebar-footer">
+  <div class="swatch-row"><span class="swatch" style="background:#ea580c;" title="Primary #ea580c"></span><span class="swatch" style="background:#11776f;" title="Accent #11776f"></span><span class="muted">logo:auto</span></div>
+  <div class="muted" style="font-size:0.72rem;margin-top:4px;">Keys: <code>[</code> sidebar · <code>←/→</code> chapter</div>
+</div>
+</aside>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="book-main">
+<header class="topbar"><div class="topbar-inner">
+<div class="topbar-left">
+<button id="sidebar-toggle" class="btn icon-btn" type="button" aria-controls="sidebar" aria-expanded="true" title="Toggle sidebar ([)">☰</button>
+<h1 class="doc-title">ord-142: Preserve existing fields when PATCH omits optional keys</h1>
+</div>
+<div class="topbar-meta">
+<span class="badge badge-primary">FINAL VERIFICATION</span>
+<span class="badge badge-warn">RISK: HIGH</span>
+<span class="badge badge-ok">APPROVED (oscar)</span>
+<button id="view-toggle" class="btn" type="button">All Chapters</button>
+<button id="theme-toggle" class="btn" type="button">Dark Mode</button>
+</div></div></header>
+<main class="book-content">
+<section id="overview" class="chapter card active" data-chapter="overview" data-chapter-title="1. Overview &amp; Problem"><h2><span><span class="section-num">1</span>Overview &amp; Problem</span></h2>
+<div class="kpi-grid">
+<div class="kpi-card"><div class="kpi-label">Risk Level</div><div class="kpi-value">HIGH</div><div class="kpi-sub">Stage: final</div></div>
+<div class="kpi-card"><div class="kpi-label">External Projects</div><div class="kpi-value">2 / 2</div><div class="kpi-sub">Checked in scope</div></div>
+<div class="kpi-card"><div class="kpi-label">Edge Cases</div><div class="kpi-value">2</div><div class="kpi-sub">0 need check</div></div>
+<div class="kpi-card"><div class="kpi-label">Diff Footprint</div><div class="kpi-value">2 files</div><div class="kpi-sub">+4 / -3 lines</div></div>
+<div class="kpi-card"><div class="kpi-label">Verification</div><div class="kpi-value">3 / 3</div><div class="kpi-sub">Passing checks</div></div>
+</div>
+<div class="problem-body">
+<p><strong>Omitted fields reset to default 0.0 during partial updates</strong></p>
+<p>PATCH /api/v1/orders/:id deserializes payloads using struct defaults, so omitting discount_rate overwrites persisted values with 0.0.</p>
+<h3>Acceptance Criteria</h3><ul>
+<li>Omitting discount_rate keeps the persisted value unchanged.</li>
+<li>Explicitly passing discount_rate: 0.0 clears the discount.</li>
+<li>Downstream event and replica schemas remain backwards compatible.</li>
+</ul>
+</div></section>
+<section id="workflow" class="chapter card" data-chapter="workflow" data-chapter-title="2. Workflow &amp; Data Flow"><h2><span><span class="section-num">2</span>Workflow &amp; Data Flow</span><span class="badge badge-soft">Entry: PATCH /api/v1/orders/:id</span></h2>
+<div class="workflow-svg-wrap"><svg class="workflow-svg" viewBox="0 0 454 94" width="454" height="94" role="img" aria-label="Workflow pipeline diagram"><rect x="8" y="10" width="204" height="74" rx="10" fill="var(--bg)" stroke="var(--border)" stroke-width="1.5"/><text x="20" y="31" font-size="10" font-weight="700" fill="var(--accent-text)" text-anchor="start">Step 1 · http</text><text x="20" y="52" font-size="12.5" font-weight="700" fill="var(--text)" text-anchor="start">OrderController.patch</text><text x="20" y="70" font-size="10" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" fill="var(--text-muted)" text-anchor="start">src/orders/controller.rs:42</text><line x1="212" y1="47" x2="236" y2="47" stroke="var(--primary)" stroke-width="2"/><polygon points="242,47 235,42 235,52" fill="var(--primary)"/><rect x="242" y="10" width="204" height="74" rx="10" fill="var(--bg)" stroke="var(--border)" stroke-width="1.5"/><text x="254" y="31" font-size="10" font-weight="700" fill="var(--accent-text)" text-anchor="start">Step 2 · domain</text><text x="254" y="52" font-size="12.5" font-weight="700" fill="var(--text)" text-anchor="start">OrderService.apply_patch</text><text x="254" y="70" font-size="10" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" fill="var(--text-muted)" text-anchor="start">src/orders/service.rs:71</text></svg></div>
+<div class="flow-list">
+<div id="step-0" class="flow-step">
+<div class="flow-step-head"><div><span class="badge badge-accent">Step 1 · http</span> <strong>OrderController.patch</strong></div><code class="muted">src/orders/controller.rs:42</code></div>
+<div class="flow-step-meta">
+<div><strong>Inputs:</strong> JSON body + order_id</div>
+<div><strong>Defaults / Transforms:</strong> Previously used #[serde(default)] filling 0.0; now Option&lt;f64&gt;.</div>
+<div><strong>Outputs / Side Effects:</strong> Forwards OrderPatchDto to service layer.</div>
+</div></div>
+<div id="step-1" class="flow-step">
+<div class="flow-step-head"><div><span class="badge badge-accent">Step 2 · domain</span> <strong>OrderService.apply_patch</strong></div><code class="muted">src/orders/service.rs:71</code></div>
+<div class="flow-step-meta">
+<div><strong>Inputs:</strong> OrderPatchDto + current Order</div>
+<div><strong>Defaults / Transforms:</strong> Applies only Some(v) fields; validates range 0.0..=1.0.</div>
+<div><strong>Outputs / Side Effects:</strong> Persists updated row and emits order.updated event.</div>
+</div></div>
+</div>
+<details style="margin-top:12px;"><summary class="muted" style="cursor:pointer;font-size:0.84rem;font-weight:600;">Mermaid flow source</summary><pre class="code-block">flowchart LR
+  A[Client PATCH] --&gt; B[OrderPatchDto]
+  B --&gt; C[OrderService::apply_patch]
+  C --&gt; D[(orders table)]
+  C --&gt; E[order.updated event]</pre></details>
+</section>
+<section id="diagnostic" class="chapter card" data-chapter="diagnostic" data-chapter-title="3. Diagnostic &amp; Proof"><h2><span><span class="section-num">3</span>Diagnostic &amp; Current-Behavior Proof</span></h2>
+<p><strong>Root Cause:</strong> OrderPatchDto used non-optional fields with #[serde(default)], making omitted keys indistinguishable from explicit zeros.</p>
+<p><strong>Current Behavior Proof:</strong> Integration test sending {&quot;note&quot;:&quot;updated&quot;} changed discount_rate from 0.15 to 0.00.</p>
+<div id="evidence-0" class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><strong>Captured before/after row state</strong><span class="muted mono" style="font-size:0.8rem;">trace tests/orders_patch.rs:34</span></div><pre class="code-block">before: { id: 881, discount_rate: 0.15, note: &quot;vip&quot; }
+after:  { id: 881, discount_rate: 0.00, note: &quot;updated&quot; }</pre></div>
+</section>
+<section id="impact" class="chapter card" data-chapter="impact" data-chapter-title="4. Cross-Project Impact"><h2><span><span class="section-num">4</span>Cross-Project Impact Matrix</span><span class="badge badge-soft">2 / 2 external checked</span></h2>
+<div class="filter-bar"><input id="impact-filter" class="filter-input" type="search" placeholder="Filter projects, couplings, or file paths..."></div>
+<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Coupling</th><th>Risk</th><th>Analysis &amp; References</th><th>Action</th></tr></thead><tbody>
+<tr id="ext-0" data-impact-row><td><strong>notification-worker</strong></td><td><span class="badge badge-ok">CHECKED</span></td><td>event:order.updated</td><td><span class="badge badge-ok">LOW</span></td><td>Event payload always emits full persisted Order snapshot; no contract change.<br><span class="muted mono" style="font-size:0.78rem;">src/handlers/order_updated.ts:28</span></td><td>None</td></tr>
+<tr id="ext-1" data-impact-row><td><strong>reporting-sync</strong></td><td><span class="badge badge-ok">CHECKED</span></td><td>db:orders</td><td><span class="badge badge-ok">LOW</span></td><td>Reads orders.discount_rate directly; fix stops unintended 0.0 overwrites in replicas.<br><span class="muted mono" style="font-size:0.78rem;">jobs/sync_orders.py:61</span></td><td>None (existing dirty rows can be audited separately)</td></tr>
+</tbody></table></div>
+<details id="blast-radius" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Deterministic Blast-Radius Hits (3 match(es) across 3 repo(s))</summary>
+<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>Repo</th><th>File:Line</th><th>Symbol</th><th>Snippet</th></tr></thead><tbody>
+<tr data-impact-row><td><span class="badge badge-soft">primary</span></td><td class="mono" style="font-size:0.8rem;">src/orders/dto.rs:14</td><td class="mono" style="font-size:0.8rem;">discount_rate</td><td class="mono" style="font-size:0.78rem;">pub discount_rate: Option&lt;f64&gt;,</td></tr>
+<tr data-impact-row><td><span class="badge badge-soft">notification-worker</span></td><td class="mono" style="font-size:0.8rem;">src/handlers/order_updated.ts:28</td><td class="mono" style="font-size:0.8rem;">discount_rate</td><td class="mono" style="font-size:0.78rem;">const rate = event.order.discount_rate;</td></tr>
+<tr data-impact-row><td><span class="badge badge-soft">reporting-sync</span></td><td class="mono" style="font-size:0.8rem;">jobs/sync_orders.py:61</td><td class="mono" style="font-size:0.8rem;">discount_rate</td><td class="mono" style="font-size:0.78rem;">SELECT id, discount_rate FROM orders</td></tr>
+</tbody></table></div></details>
+<details id="structural-findings" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Structural Findings: SQL &amp; API/Event Contracts (3)</summary>
+<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>Kind</th><th>Repo</th><th>File:Line</th><th>Entity / Symbol</th><th>Snippet</th></tr></thead><tbody>
+<tr data-impact-row><td><span class="badge badge-warn">TRIGGER</span></td><td><span class="badge badge-soft">primary</span></td><td class="mono" style="font-size:0.8rem;">db/triggers/orders_audit.sql:12</td><td class="mono" style="font-size:0.8rem;">orders</td><td class="mono" style="font-size:0.78rem;">CREATE OR REPLACE TRIGGER orders_audit_trg AFTER UPDATE ON orders</td></tr>
+<tr data-impact-row><td><span class="badge badge-info">WRITE_UPDATE</span></td><td><span class="badge badge-soft">primary</span></td><td class="mono" style="font-size:0.8rem;">src/orders/repo.rs:88</td><td class="mono" style="font-size:0.8rem;">orders</td><td class="mono" style="font-size:0.78rem;">UPDATE orders SET discount_rate = $1, note = $2 WHERE id = $3</td></tr>
+<tr data-impact-row><td><span class="badge badge-accent">EVENT_BUS</span></td><td><span class="badge badge-soft">notification-worker</span></td><td class="mono" style="font-size:0.8rem;">src/handlers/order_updated.ts:22</td><td class="mono" style="font-size:0.8rem;">order.updated</td><td class="mono" style="font-size:0.78rem;">eventBus.subscribe(&#39;order.updated&#39;, handleOrderUpdated);</td></tr>
+</tbody></table></div></details>
+<details id="call-graph" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Call-Graph Callers (1-Hop &amp; 2-Hop) (2)</summary>
+<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>Hop</th><th>Caller</th><th>Callee</th><th>Repo</th><th>File:Line</th></tr></thead><tbody>
+<tr data-impact-row><td><span class="badge badge-info">HOP 1</span></td><td class="mono" style="font-size:0.8rem;">apply_patch</td><td class="mono" style="font-size:0.8rem;">discount_rate</td><td><span class="badge badge-soft">primary</span></td><td class="mono" style="font-size:0.8rem;">src/orders/service.rs:71</td></tr>
+<tr data-impact-row><td><span class="badge badge-soft">HOP 2</span></td><td class="mono" style="font-size:0.8rem;">patch_order_handler</td><td class="mono" style="font-size:0.8rem;">apply_patch</td><td><span class="badge badge-soft">primary</span></td><td class="mono" style="font-size:0.8rem;">src/orders/controller.rs:48</td></tr>
+</tbody></table></div></details>
+<details id="live-db-objects" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Live Database Objects: Stored Procedures, Triggers, Views &amp; FKs (3)</summary>
+<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><span><span class="badge badge-warn">STORED_PROCEDURE</span> <strong>public.sp_recalculate_order_totals</strong></span><span class="badge badge-soft">orders_prod_ro (postgres)</span></div>
+<pre class="code-block">CREATE PROCEDURE public.sp_recalculate_order_totals(p_order_id bigint)
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE orders SET grand_total = subtotal * (1 - discount_rate) WHERE id = p_order_id;
+END; $$;</pre>
+</div>
+<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><span><span class="badge badge-warn">TRIGGER</span> <strong>public.trg_orders_audit</strong> on <code>orders</code></span><span class="badge badge-soft">orders_prod_ro (postgres)</span></div>
+<pre class="code-block">CREATE TRIGGER trg_orders_audit AFTER UPDATE ON public.orders FOR EACH ROW EXECUTE FUNCTION audit_orders_row()</pre>
+</div>
+<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><span><span class="badge badge-info">FOREIGN_KEY</span> <strong>public.fk_order_items_order_id</strong> on <code>order_items</code></span><span class="badge badge-soft">orders_prod_ro (postgres)</span></div>
+<pre class="code-block">FOREIGN KEY (order_id) REFERENCES public.orders(id) ON DELETE CASCADE</pre>
+</div>
+</details>
+</section>
+<section id="edge-cases" class="chapter card" data-chapter="edge-cases" data-chapter-title="5. Edge Cases &amp; Invariants"><h2><span><span class="section-num">5</span>Detected Edge Cases &amp; Invariants</span></h2>
+<div class="filter-bar">
+  <button type="button" class="pill-btn active" data-edge-filter="all">All</button>
+  <button type="button" class="pill-btn" data-edge-filter="needs_human_check">Needs Check</button>
+  <button type="button" class="pill-btn" data-edge-filter="mitigated">Mitigated</button>
+  <button type="button" class="pill-btn" data-edge-filter="verified">Verified</button>
+  <button type="button" class="pill-btn" data-edge-filter="out_of_scope">Out of Scope</button>
+</div><div class="edge-grid">
+<div id="edge-0" class="edge-card" data-edge-card data-edge-status="verified">
+  <div class="edge-card-head">
+    <strong>EC-01 — Explicit zero vs omitted key</strong>
+    <span class="badge badge-ok">VERIFIED</span>
+  </div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+    <span class="badge badge-soft">defaults</span>
+    <span class="badge badge-warn">HIGH</span>
+  </div>
+  <div style="font-size:0.88rem;"><strong>Scenario:</strong> Client explicitly sends discount_rate: 0.0 to remove an existing discount.</div>
+  <div style="font-size:0.88rem;"><strong>Mitigation:</strong> Option&lt;f64&gt; maps omitted -&gt; None (preserve) and 0.0 -&gt; Some(0.0) (clear).</div>
+<div style="font-size:0.84rem;" class="muted"><strong>Resolution:</strong> Both cases covered in patch regression tests.</div>
+</div>
+<div id="edge-1" class="edge-card" data-edge-card data-edge-status="mitigated">
+  <div class="edge-card-head">
+    <strong>EC-02 — Explicit null payload value</strong>
+    <span class="badge badge-info">MITIGATED</span>
+  </div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+    <span class="badge badge-soft">validation</span>
+    <span class="badge badge-info">MEDIUM</span>
+  </div>
+  <div style="font-size:0.88rem;"><strong>Scenario:</strong> Client sends discount_rate: null instead of omitting the key.</div>
+  <div style="font-size:0.88rem;"><strong>Mitigation:</strong> Custom serde deserializer distinguishes missing vs explicit null if needed; rejected with 422 today.</div>
+<div style="font-size:0.84rem;" class="muted"><strong>Resolution:</strong> Documented in OpenAPI contract.</div>
+</div>
+</div></section>
+<section id="diffs" class="chapter card" data-chapter="diffs" data-chapter-title="6. Proposed Fix &amp; Code Diffs"><h2><span><span class="section-num">6</span>Proposed Fix &amp; Code Diffs</span><span class="badge badge-soft">+4 / -3</span></h2>
+<p><strong>Strategy:</strong> Change optional patch DTO fields to Option&lt;T&gt; and only mutate persisted columns when Some(value) is provided.</p>
+<p><strong>Rollback Plan:</strong> Revert single commit; zero DB schema migration required.</p>
+<p><strong>Planned Files:</strong> 
+<code class="badge badge-soft" style="text-transform:none;margin-right:4px;">src/orders/dto.rs</code><code class="badge badge-soft" style="text-transform:none;margin-right:4px;">src/orders/service.rs</code></p>
+<div id="diff-file-0" class="diff-file">
+<button type="button" class="diff-file-head" data-diff-toggle><span><span class="badge badge-soft">primary</span> <span class="mono">src/orders/dto.rs</span></span><span><span class="badge badge-ok">+1</span> <span class="badge badge-bad">-2</span></span></button>
+<div class="diff-file-body"><table class="diff-table"><tbody>
+<tr class="diff-hunk"><td class="diff-ln">...</td><td class="diff-ln">...</td><td>@@ -11,5 +11,5 @@</td></tr>
+<tr class=""><td class="diff-ln">11</td><td class="diff-ln">11</td><td> pub struct OrderPatchDto {</td></tr>
+<tr class=""><td class="diff-ln">12</td><td class="diff-ln">12</td><td>     pub note: Option&lt;String&gt;,</td></tr>
+<tr class="diff-del"><td class="diff-ln">13</td><td class="diff-ln"></td><td>-    #[serde(default)]</td></tr>
+<tr class="diff-del"><td class="diff-ln">14</td><td class="diff-ln"></td><td>-    pub discount_rate: f64,</td></tr>
+<tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">13</td><td>+    pub discount_rate: Option&lt;f64&gt;,</td></tr>
+<tr class=""><td class="diff-ln">15</td><td class="diff-ln">14</td><td> }</td></tr>
+</tbody></table></div></div>
+<div id="diff-file-1" class="diff-file">
+<button type="button" class="diff-file-head" data-diff-toggle><span><span class="badge badge-soft">primary</span> <span class="mono">src/orders/service.rs</span></span><span><span class="badge badge-ok">+3</span> <span class="badge badge-bad">-1</span></span></button>
+<div class="diff-file-body"><table class="diff-table"><tbody>
+<tr class="diff-hunk"><td class="diff-ln">...</td><td class="diff-ln">...</td><td>@@ -71,4 +71,6 @@</td></tr>
+<tr class="diff-del"><td class="diff-ln">71</td><td class="diff-ln"></td><td>-    order.discount_rate = dto.discount_rate;</td></tr>
+<tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">71</td><td>+    if let Some(rate) = dto.discount_rate {</td></tr>
+<tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">72</td><td>+        order.discount_rate = rate;</td></tr>
+<tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">73</td><td>+    }</td></tr>
+</tbody></table></div></div>
+</section>
+<section id="verification" class="chapter card" data-chapter="verification" data-chapter-title="7. Verification Evidence"><h2><span><span class="section-num">7</span>Verification Evidence</span></h2>
+<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><code style="font-weight:700;">cargo test orders::patch</code><span style="display:flex;gap:6px;flex-wrap:wrap;"><span class="badge badge-soft">148ms</span><span class="badge badge-info">DIFF-VERIFIED</span><span class="badge badge-ok">EXIT 0</span></span></div>
+<pre class="code-block">test result: ok. 6 passed; 0 failed</pre>
+</div>
+<div id="snapshots" style="margin-top:16px;"><h3 style="margin:0 0 8px;font-size:0.96rem;">Characterization Snapshots (Before / After)</h3>
+<div class="diff-file"><button type="button" class="diff-file-head" data-diff-toggle><span><strong>patch-omitting-discount-rate</strong> <span class="muted mono" style="font-weight:400;">curl -s -X PATCH localhost:8080/api/v1/orders/881 -d &#39;{&quot;note&quot;:&quot;updated&quot;}&#39;</span></span><span><span class="badge badge-warn">CHANGED</span></span></button><div class="diff-file-body"><table class="diff-table"><tbody>
+<tr class=""><td> {</td></tr>
+<tr class="diff-del"><td>-  &quot;discount_rate&quot;: 0.0,</td></tr>
+<tr class="diff-add"><td>+  &quot;discount_rate&quot;: 0.15,</td></tr>
+<tr class=""><td>   &quot;note&quot;: &quot;updated&quot;</td></tr>
+<tr class=""><td> }</td></tr>
+</tbody></table></div></div>
+</div>
+<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>Behavioral Check</th><th>Before</th><th>After</th><th>Result</th></tr></thead><tbody>
+<tr><td><strong>PATCH omitting discount_rate</strong></td><td>0.15 -&gt; 0.00 (BUG)</td><td>0.15 -&gt; 0.15</td><td><span class="badge badge-ok">PASS</span></td></tr>
+<tr><td><strong>PATCH sending discount_rate: 0.0</strong></td><td>0.15 -&gt; 0.00</td><td>0.15 -&gt; 0.00</td><td><span class="badge badge-ok">PASS</span></td></tr>
+</tbody></table></div>
+</section>
+<section id="signoff" class="chapter card" data-chapter="signoff" data-chapter-title="8. Human Sign-Off"><h2><span><span class="section-num">8</span>Human Sign-Off</span></h2>
+<div id="review-checklist" class="checklist" data-run-key="ord-142-432fa5c435e9">
+  <label><input type="checkbox"> <span>Workflow map accurately reflects entry point, inputs, defaults, transforms, and side effects.</span></label>
+  <label><input type="checkbox"> <span>Root cause diagnostic is backed by concrete reproduction proof.</span></label>
+  <label><input type="checkbox"> <span>Every registered external project and blast-radius hit has been accounted for.</span></label>
+  <label><input type="checkbox"> <span>All detected edge cases have acceptable mitigations or explicit human notes.</span></label>
+  <label><input type="checkbox"> <span>Diff footprint and verification outputs match the intended change.</span></label>
+</div>
+<div class="approve-bar">
+  <code id="approve-cmd-text" class="approve-cmd">jujilin approve --run ord-142 --sha 432fa5c435e9</code>
+  <button id="copy-approve" class="btn btn-primary" type="button">Copy Command</button>
+</div>
+</section>
+<nav id="chapter-pager" class="chapter-pager" aria-label="Chapter pagination">
+  <button id="prev-chapter" class="pager-btn" type="button" disabled><span class="pager-dir">← Previous</span><span class="pager-title" id="prev-chapter-title"></span></button>
+  <button id="next-chapter" class="pager-btn pager-next" type="button"><span class="pager-dir">Next →</span><span class="pager-title" id="next-chapter-title">2. Workflow &amp; Data Flow</span></button>
+</nav>
+</main>
+<footer class="footer">Generated by <strong>jujilin</strong> · Branding: logo:auto (primary <code>#ea580c</code>, accent <code>#11776f</code>) · Self-contained offline verification book</footer>
+</div></div>
+<script>(function () {
+  const root = document.documentElement;
+  const themeKey = 'jujilin-theme';
+  const sidebarKey = 'jujilin-sidebar';
+  const viewKey = 'jujilin-view';
+  const isMobile = () => window.matchMedia('(max-width: 900px)').matches;
+
+  function isEditableTarget(el) {
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  }
+
+  // ---------- Theme Toggle ----------
+  try {
+    const saved = localStorage.getItem(themeKey);
+    if (saved === 'dark' || saved === 'light') {
+      root.setAttribute('data-theme', saved);
+    }
+  } catch (_) {}
+
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    const syncLabel = () => {
+      themeBtn.textContent = root.getAttribute('data-theme') === 'dark' ? 'Light Mode' : 'Dark Mode';
+    };
+    syncLabel();
+    themeBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem(themeKey, next); } catch (_) {}
+      syncLabel();
+    });
+  }
+
+  // ---------- Collapsible Left Sidebar ----------
+  const sidebarBtn = document.getElementById('sidebar-toggle');
+  const backdrop = document.getElementById('sidebar-backdrop');
+
+  function setSidebar(state, persist) {
+    root.setAttribute('data-sidebar', state);
+    if (sidebarBtn) {
+      sidebarBtn.setAttribute('aria-expanded', state === 'open' ? 'true' : 'false');
+    }
+    if (persist && !isMobile()) {
+      try { localStorage.setItem(sidebarKey, state); } catch (_) {}
+    }
+  }
+
+  if (isMobile()) {
+    setSidebar('collapsed', false);
+  } else {
+    try {
+      const savedSidebar = localStorage.getItem(sidebarKey);
+      if (savedSidebar === 'open' || savedSidebar === 'collapsed') {
+        setSidebar(savedSidebar, false);
+      }
+    } catch (_) {}
+  }
+
+  if (sidebarBtn) {
+    sidebarBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-sidebar') === 'open' ? 'collapsed' : 'open';
+      setSidebar(next, true);
+    });
+  }
+
+  if (backdrop) {
+    backdrop.addEventListener('click', () => setSidebar('collapsed', false));
+  }
+
+  // ---------- Sub-chapter Tree Collapse ----------
+  document.querySelectorAll('[data-toc-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = btn.closest('.toc-item');
+      if (!item) return;
+      const collapsed = item.classList.toggle('collapsed');
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    });
+  });
+
+  // ---------- Sidebar Search Filter ----------
+  const tocSearch = document.getElementById('toc-search');
+  if (tocSearch) {
+    tocSearch.addEventListener('input', () => {
+      const q = tocSearch.value.trim().toLowerCase();
+      document.querySelectorAll('.toc-item').forEach((item) => {
+        const chapterText = (item.querySelector('.toc-link')?.textContent || '').toLowerCase();
+        const subItems = item.querySelectorAll('.sub-item');
+        let anySubMatch = false;
+
+        subItems.forEach((sub) => {
+          const match = !q || sub.textContent.toLowerCase().includes(q);
+          sub.style.display = match ? '' : 'none';
+          if (match) anySubMatch = true;
+        });
+
+        const chapterMatch = !q || chapterText.includes(q) || anySubMatch;
+        item.style.display = chapterMatch ? '' : 'none';
+        if (q && anySubMatch) {
+          item.classList.remove('collapsed');
+        }
+      });
+    });
+  }
+
+  // ---------- Book View vs Scroll View ----------
+  const viewBtn = document.getElementById('view-toggle');
+  function setView(mode, persist) {
+    root.setAttribute('data-view', mode);
+    if (viewBtn) {
+      viewBtn.textContent = mode === 'book' ? 'All Chapters' : 'Book View';
+    }
+    if (persist) {
+      try { localStorage.setItem(viewKey, mode); } catch (_) {}
+    }
+  }
+
+  try {
+    const savedView = localStorage.getItem(viewKey);
+    if (savedView === 'book' || savedView === 'scroll') {
+      setView(savedView, false);
+    }
+  } catch (_) {}
+
+  if (viewBtn) {
+    viewBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-view') === 'book' ? 'scroll' : 'book';
+      setView(next, true);
+    });
+  }
+
+  // ---------- Chapter Activation & Pager ----------
+  const chapters = Array.from(document.querySelectorAll('[data-chapter]'));
+  const chapterIds = chapters.map((el) => el.getAttribute('data-chapter'));
+  const prevBtn = document.getElementById('prev-chapter');
+  const nextBtn = document.getElementById('next-chapter');
+  const prevTitleEl = document.getElementById('prev-chapter-title');
+  const nextTitleEl = document.getElementById('next-chapter-title');
+  let activeId = chapterIds[0] || '';
+
+  function activateChapter(id, scrollTargetId, updateHash) {
+    const idx = chapterIds.indexOf(id);
+    if (idx === -1) return;
+    activeId = id;
+
+    chapters.forEach((sec) => {
+      sec.classList.toggle('active', sec.getAttribute('data-chapter') === id);
+    });
+
+    document.querySelectorAll('.toc-link').forEach((link) => {
+      link.classList.toggle('active', link.getAttribute('data-nav-chapter') === id);
+    });
+
+    if (prevBtn && prevTitleEl) {
+      if (idx > 0) {
+        prevBtn.disabled = false;
+        prevTitleEl.textContent = chapters[idx - 1].getAttribute('data-chapter-title') || '';
+        prevBtn.setAttribute('data-target', chapterIds[idx - 1]);
+      } else {
+        prevBtn.disabled = true;
+        prevTitleEl.textContent = '';
+        prevBtn.removeAttribute('data-target');
+      }
+    }
+    if (nextBtn && nextTitleEl) {
+      if (idx < chapters.length - 1) {
+        nextBtn.disabled = false;
+        nextTitleEl.textContent = chapters[idx + 1].getAttribute('data-chapter-title') || '';
+        nextBtn.setAttribute('data-target', chapterIds[idx + 1]);
+      } else {
+        nextBtn.disabled = true;
+        nextTitleEl.textContent = '';
+        nextBtn.removeAttribute('data-target');
+      }
+    }
+
+    if (updateHash) {
+      try {
+        history.replaceState(null, '', '#' + (scrollTargetId || id));
+      } catch (_) {}
+    }
+
+    if (scrollTargetId) {
+      const targetEl = document.getElementById(scrollTargetId);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
+
+    if (root.getAttribute('data-view') === 'book') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      chapters[idx].scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  document.querySelectorAll('[data-nav-chapter]').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      const chId = link.getAttribute('data-nav-chapter');
+      const href = link.getAttribute('href') || '';
+      const anchorId = href.startsWith('#') ? href.slice(1) : chId;
+      activateChapter(chId, anchorId === chId ? null : anchorId, true);
+      if (isMobile()) setSidebar('collapsed', false);
+    });
+  });
+
+  [prevBtn, nextBtn].forEach((btn) => {
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-target');
+      if (target) activateChapter(target, null, true);
+    });
+  });
+
+  // Keyboard shortcuts: '[' toggles sidebar, Left/Right arrows page chapters in book view.
+  document.addEventListener('keydown', (e) => {
+    if (isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === '[') {
+      const next = root.getAttribute('data-sidebar') === 'open' ? 'collapsed' : 'open';
+      setSidebar(next, true);
+      return;
+    }
+    if (root.getAttribute('data-view') === 'book') {
+      const idx = chapterIds.indexOf(activeId);
+      if (e.key === 'ArrowLeft' && idx > 0) {
+        activateChapter(chapterIds[idx - 1], null, true);
+      } else if (e.key === 'ArrowRight' && idx < chapterIds.length - 1) {
+        activateChapter(chapterIds[idx + 1], null, true);
+      }
+    }
+  });
+
+  // Deep-link initialization from URL hash.
+  function initFromHash() {
+    const rawHash = (window.location.hash || '').replace(/^#/, '');
+    if (rawHash) {
+      if (chapterIds.includes(rawHash)) {
+        activateChapter(rawHash, null, false);
+        return;
+      }
+      const target = document.getElementById(rawHash);
+      const owner = target && target.closest('[data-chapter]');
+      if (owner) {
+        activateChapter(owner.getAttribute('data-chapter'), rawHash, false);
+        return;
+      }
+    }
+    if (chapterIds.length > 0) {
+      activateChapter(chapterIds[0], null, false);
+    }
+  }
+  initFromHash();
+
+  // ---------- Impact Matrix Search Filter ----------
+  const impactFilter = document.getElementById('impact-filter');
+  if (impactFilter) {
+    impactFilter.addEventListener('input', () => {
+      const q = impactFilter.value.trim().toLowerCase();
+      document.querySelectorAll('[data-impact-row]').forEach((row) => {
+        const text = row.textContent.toLowerCase();
+        row.style.display = !q || text.includes(q) ? '' : 'none';
+      });
+    });
+  }
+
+  // ---------- Edge Case Status Pills ----------
+  document.querySelectorAll('[data-edge-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-edge-filter]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const status = btn.getAttribute('data-edge-filter');
+      document.querySelectorAll('[data-edge-card]').forEach((card) => {
+        const cardStatus = card.getAttribute('data-edge-status');
+        card.style.display = status === 'all' || cardStatus === status ? '' : 'none';
+      });
+    });
+  });
+
+  // ---------- Diff Collapse Toggles ----------
+  document.querySelectorAll('[data-diff-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const card = btn.closest('.diff-file');
+      if (card) card.classList.toggle('collapsed');
+    });
+  });
+
+  // ---------- Copy Approval Command ----------
+  const copyBtn = document.getElementById('copy-approve');
+  const cmdEl = document.getElementById('approve-cmd-text');
+  if (copyBtn && cmdEl) {
+    copyBtn.addEventListener('click', async () => {
+      const text = cmdEl.textContent.trim();
+      try {
+        await navigator.clipboard.writeText(text);
+        copyBtn.textContent = 'Copied!';
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        copyBtn.textContent = 'Copied!';
+      }
+      setTimeout(() => { copyBtn.textContent = 'Copy Command'; }, 1500);
+    });
+  }
+
+  // ---------- Persistent Review Checklist ----------
+  const checkContainer = document.getElementById('review-checklist');
+  if (checkContainer) {
+    const key = 'jujilin-check-' + (checkContainer.getAttribute('data-run-key') || 'default');
+    let state = {};
+    try { state = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) {}
+    checkContainer.querySelectorAll('input[type="checkbox"]').forEach((box, idx) => {
+      const id = 'item-' + idx;
+      if (state[id]) box.checked = true;
+      box.addEventListener('change', () => {
+        state[id] = box.checked;
+        try { localStorage.setItem(key, JSON.stringify(state)); } catch (_) {}
+      });
+    });
+  }
+})();
+</script>
+</body></html>

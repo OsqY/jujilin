@@ -1,0 +1,233 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::cli::AdapterKind;
+
+#[derive(Debug, Default)]
+pub struct SetupReport {
+    pub created: Vec<PathBuf>,
+    pub skipped: Vec<PathBuf>,
+}
+
+const STARTER_CONFIG: &str = r##"# jujilin configuration — general-purpose verification & change-control harness
+project:
+  name: "my-project"
+  description: "Large codebase, monolith, or multi-service system"
+
+# When true, edits are blocked by hooks if no active jujilin run exists.
+strict_gate: false
+
+# Optional HTML report branding. Omit or leave commented out for the default neutral theme.
+# branding:
+#   company_name: "Acme Corp"
+#   logo: "assets/logo.png"        # PNG/JPEG/WebP/GIF/SVG (auto-extracts WCAG-safe colors!)
+#   favicon: "assets/favicon.ico"  # Optional; defaults to logo if omitted
+#   palette_mode: "auto"           # "auto" or "manual"
+#   colors:
+#     primary: "#2563eb"
+#     accent: "#0ea5e9"
+
+# Always-checked external repositories (optional).
+external_projects: []
+# - name: "shared-auth-service"
+#   path: "../shared-auth-service"
+#   role: "Token validation & session contract consumer"
+#   coupling: ["http:/api/session", "event:user.updated"]
+
+# Optional live read-only database introspection (`jujilin db inspect`).
+# Prefer `dsn_env` so credentials are never written to config or reports.
+databases: []
+# - name: "erp_prod_ro"
+#   engine: "postgres"           # sqlite | postgres | mysql | mssql | oracle
+#   dsn_env: "JUJILIN_DB_DSN"
+#   schemas: ["public"]
+
+# Module topology (optional). Entities become default blast-radius scan symbols.
+modules: {}
+# billing:
+#   paths: ["src/billing/**"]
+#   entities: ["invoices", "BillingService"]
+#   contracts: ["POST /api/invoices"]
+#   external_projects:
+#     - name: "tax-adapter"
+#       path: "../tax-adapter"
+#       role: "Syncs invoice totals and tax metadata"
+#       coupling: ["db:invoices", "event:invoice.updated"]
+
+verification:
+  commands: []
+  # Supports optional "<repo-name>::<command>" syntax for external repos:
+  # - "cargo test"
+  # - "tax-adapter::npm test"
+"##;
+
+const STARTER_HOOKS_JSON: &str = r#"{
+  "jujilin-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jujilin gate pre-edit",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "jujilin gate post-edit",
+        "timeout": 15
+      }
+    ]
+  }
+}
+"#;
+
+const CLAUDE_SETTINGS_JSON: &str = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jujilin gate pre-edit"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jujilin gate post-edit"
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
+const STARTER_SKILL_MD: &str = r#"---
+name: jujilin-verify
+description: >-
+  Mandatory pre-edit investigation, cross-project impact check, live DB introspection,
+  subagent briefs, characterization snapshots, and HTML verification book workflow enforced by jujilin.
+---
+
+# jujilin Verification Workflow
+
+Follow these steps strictly for every non-trivial bug fix or feature request:
+
+1. **Initialize scope (include all intervening external repos):**
+   ```bash
+   jujilin init --task <id> --title "<summary>" [--module <name>] [--symbol <pattern>] [--external-repo name=/path/to/repo]
+   jujilin scan
+   jujilin db inspect   # if databases are configured or --engine/--dsn-env is available
+   ```
+   If you discover another intervening repo mid-investigation, register it immediately:
+   ```bash
+   jujilin scope add-repo name=/path/to/repo --coupling "db:table"
+   jujilin scan
+   ```
+
+2. **Investigate before editing (read-only + isolated subagents):**
+   - Generate bounded per-repo briefs (includes SQL/stored-proc findings, live DB objects, and call-graph callers):
+     ```bash
+     jujilin brief --all
+     ```
+   - Fan out one isolated read-only investigator per brief (`.jujilin/runs/<id>/briefs/*.md`).
+   - Trace entry point, inputs, defaults, validation, transforms, DB triggers/stored procedures/FKs, and API/event contracts.
+   - Optionally capture baseline characterization output before changing code:
+     ```bash
+     jujilin snapshot before --name <case> --cmd "<repro command>"
+     ```
+
+3. **Populate `dossier.json`, validate, and render the pre-edit HTML book:**
+   - Fill `.jujilin/runs/<id>/dossier.json` completely (problem, workflow map, diagnostic proof, external impact matrix for every repo in `scope.json`, proposed fix, edge cases).
+   - Run:
+     ```bash
+     jujilin validate --stage pre-edit
+     jujilin render --stage pre-edit
+     ```
+   - Stop and share `01-pre-edit-review.html` (or `jujilin open --stage pre-edit`) with the user so they can approve via `jujilin approve --run <id> --sha <sha>`.
+
+4. **Implement, verify, snapshot diff, and render the final HTML book:**
+   - Apply the approved minimal change.
+   - Run deterministic verification (binds results to the current git diff SHA):
+     ```bash
+     jujilin verify [--cmd "<test command>"]
+     jujilin snapshot after --name <case> --cmd "<repro command>"
+     ```
+   - Update `dossier.json` with `stage: "final"` and edge-case resolutions, then run:
+     ```bash
+     jujilin validate --stage final
+     jujilin render --stage final
+     jujilin portal
+     ```
+   - Present `02-final-verification.html` with the summary of verified results.
+"#;
+
+const STARTER_AGENTS_MD: &str = r#"# Project Verification Rules (jujilin)
+
+Before editing source code (via file tools or mutating shell commands) for any bug fix or feature:
+1. Initialize a run with `jujilin init` (passing `--external-repo` for any intervening external project).
+2. Run `jujilin scan`, optional `jujilin db inspect`, and `jujilin brief --all` to isolate per-repo blast-radius, stored procedures, triggers, call-graph, and contract findings.
+3. Fill `.jujilin/runs/<id>/dossier.json`, run `jujilin validate --stage pre-edit`, and `jujilin render --stage pre-edit`.
+4. Do not modify source files until the user approves the rendered HTML book via `jujilin approve`.
+5. After editing, run `jujilin verify`, update `dossier.json` to `stage: "final"`, and run `jujilin render --stage final`.
+"#;
+
+fn write_file_if_allowed(path: &Path, content: &str, force: bool, report: &mut SetupReport) -> Result<()> {
+    if path.exists() && !force {
+        report.skipped.push(path.to_path_buf());
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, content).with_context(|| format!("Failed to write {}", path.display()))?;
+    report.created.push(path.to_path_buf());
+    Ok(())
+}
+
+pub fn run_setup(root: &Path, adapter: AdapterKind, force: bool) -> Result<SetupReport> {
+    let mut report = SetupReport::default();
+    fs::create_dir_all(root)?;
+    write_file_if_allowed(&root.join("jujilin.yaml"), STARTER_CONFIG, force, &mut report)?;
+
+    if matches!(adapter, AdapterKind::Antigravity | AdapterKind::All) {
+        write_file_if_allowed(
+            &root.join(".agents/hooks.json"),
+            STARTER_HOOKS_JSON,
+            force,
+            &mut report,
+        )?;
+        write_file_if_allowed(
+            &root.join(".agents/skills/jujilin-verify/SKILL.md"),
+            STARTER_SKILL_MD,
+            force,
+            &mut report,
+        )?;
+        write_file_if_allowed(&root.join("AGENTS.md"), STARTER_AGENTS_MD, force, &mut report)?;
+    }
+
+    if matches!(adapter, AdapterKind::Claude | AdapterKind::All) {
+        write_file_if_allowed(
+            &root.join(".claude/settings.json"),
+            CLAUDE_SETTINGS_JSON,
+            force,
+            &mut report,
+        )?;
+        write_file_if_allowed(&root.join("CLAUDE.md"), STARTER_AGENTS_MD, force, &mut report)?;
+    }
+
+    Ok(report)
+}
