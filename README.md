@@ -201,6 +201,7 @@ jujilin handoff
 
 ## Localization, Dark Theme & Model/Effort Delegation
 
+- **Custom Project/Module Guidelines (`guidelines:`):** Define shorthand or detailed rules globally in `jujilin.yaml`, per module (`modules.<name>.guidelines`), or per external project (`external_projects[].guidelines`). They appear automatically in HTML Chapter 1 (`#project-guidelines`), Chapter 9's persistent sign-off checklist (`require_signoff: true`), Markdown briefs, and the TUI `Overview` tab.
 - **Conversation language (`--lang` / `language:`):** HTML verification books, the archive portal, and Markdown briefs auto-detect the conversation language from `dossier.json`/`scope.json` (or honor `language: "es"|"en"|"pt"|"fr"|"de"` and `--lang <code>`). All internal tokens (`needs_human_check`, `stored_proc`, `write_update`, `pre-edit`, etc.) are converted to natural human-readable labels.
 - **Dark theme (`--theme auto|dark|light` / `branding.theme`):** Reports and the portal automatically respect OS `prefers-color-scheme: dark` with zero white flash, set native `color-scheme`, and persist manual toggle choices in `localStorage`.
 - **Model/effort delegation (`routing:`):** Every `jujilin brief`, `audit brief`, and `handoff` includes a **Recommended Model & Effort Delegation** section:

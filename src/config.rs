@@ -36,6 +36,10 @@ pub struct JujilinConfig {
     #[serde(default)]
     pub budget: DiffBudgetConfig,
 
+    /// Custom project-wide verification & review guidelines rendered in HTML reports, sign-off checklists, and briefs.
+    #[serde(default)]
+    pub guidelines: Vec<GuidelineEntry>,
+
     /// Optional branding for generated HTML verification reports.
     #[serde(default)]
     pub branding: Option<BrandingConfig>,
@@ -253,6 +257,9 @@ pub struct ModuleConfig {
     /// Targeted verification commands run when `jujilin verify --smart` detects this module changed.
     #[serde(default)]
     pub verify_commands: Vec<String>,
+    /// Module-specific guidelines included whenever a run activates this module.
+    #[serde(default)]
+    pub guidelines: Vec<GuidelineEntry>,
     #[serde(default)]
     pub external_projects: Vec<ExternalProjectSpec>,
 }
@@ -265,6 +272,45 @@ pub struct ExternalProjectSpec {
     pub role: String,
     #[serde(default)]
     pub coupling: Vec<String>,
+    /// Guidelines specific to this external project when it participates in a run.
+    #[serde(default)]
+    pub guidelines: Vec<GuidelineEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum GuidelineEntry {
+    Text(String),
+    Detailed(GuidelineItem),
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GuidelineItem {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub severity: String,
+    #[serde(default)]
+    pub check_item: String,
+    #[serde(default = "default_true")]
+    pub require_signoff: bool,
+    /// Optional module allowlist: when non-empty, applies only if one of these modules is active.
+    #[serde(default)]
+    pub modules: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedGuideline {
+    pub scope_label: String,
+    pub title: String,
+    pub category: String,
+    pub severity: String,
+    pub description: String,
+    pub check_item: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -296,6 +342,118 @@ impl JujilinConfig {
             .filter(|s| !s.is_empty())
             .unwrap_or("project")
             .to_string()
+    }
+
+    /// Resolve all project-wide, active-module, and active external-project guidelines for `scope`.
+    pub fn resolve_guidelines(&self, scope: &crate::state::Scope) -> Vec<ResolvedGuideline> {
+        let mut out = Vec::new();
+        let project_scope = if self.project.name.trim().is_empty() {
+            "project".to_string()
+        } else {
+            self.project.name.trim().to_string()
+        };
+
+        let push_entry = |out: &mut Vec<ResolvedGuideline>, scope_label: &str, entry: &GuidelineEntry| {
+            match entry {
+                GuidelineEntry::Text(t) => {
+                    let text = t.trim();
+                    if !text.is_empty() {
+                        out.push(ResolvedGuideline {
+                            scope_label: scope_label.to_string(),
+                            title: text.to_string(),
+                            category: String::new(),
+                            severity: String::new(),
+                            description: String::new(),
+                            check_item: Some(text.to_string()),
+                        });
+                    }
+                }
+                GuidelineEntry::Detailed(d) => {
+                    let title = if !d.title.trim().is_empty() {
+                        d.title.trim().to_string()
+                    } else {
+                        d.description.trim().to_string()
+                    };
+                    if title.is_empty() && d.description.trim().is_empty() {
+                        return;
+                    }
+                    let check_item = if d.require_signoff {
+                        let c = if !d.check_item.trim().is_empty() {
+                            d.check_item.trim().to_string()
+                        } else if !title.is_empty() {
+                            title.clone()
+                        } else {
+                            d.description.trim().to_string()
+                        };
+                        Some(c)
+                    } else {
+                        None
+                    };
+                    out.push(ResolvedGuideline {
+                        scope_label: scope_label.to_string(),
+                        title,
+                        category: d.category.trim().to_string(),
+                        severity: d.severity.trim().to_string(),
+                        description: if d.title.trim().is_empty() {
+                            String::new()
+                        } else {
+                            d.description.trim().to_string()
+                        },
+                        check_item,
+                    });
+                }
+            }
+        };
+
+        // 1. Project-wide guidelines (filtered by optional `modules:` allowlist).
+        for entry in &self.guidelines {
+            if let GuidelineEntry::Detailed(d) = entry
+                && !d.modules.is_empty()
+                && !d.modules.iter().any(|m| scope.modules.contains(m))
+            {
+                continue;
+            }
+            push_entry(&mut out, &project_scope, entry);
+        }
+
+        // 2. Active module guidelines.
+        for mod_name in &scope.modules {
+            if let Some(mcfg) = self.modules.get(mod_name) {
+                let lbl = format!("module:{mod_name}");
+                for entry in &mcfg.guidelines {
+                    push_entry(&mut out, &lbl, entry);
+                }
+            }
+        }
+
+        // 3. Active external project guidelines (from global or active modules).
+        let active_ext_names: Vec<&str> = scope
+            .external_projects
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        for ext in &self.external_projects {
+            if active_ext_names.contains(&ext.name.as_str()) {
+                let lbl = format!("external:{}", ext.name);
+                for entry in &ext.guidelines {
+                    push_entry(&mut out, &lbl, entry);
+                }
+            }
+        }
+        for mod_name in &scope.modules {
+            if let Some(mcfg) = self.modules.get(mod_name) {
+                for ext in &mcfg.external_projects {
+                    if active_ext_names.contains(&ext.name.as_str()) {
+                        let lbl = format!("external:{}", ext.name);
+                        for entry in &ext.guidelines {
+                            push_entry(&mut out, &lbl, entry);
+                        }
+                    }
+                }
+            }
+        }
+
+        out
     }
 }
 

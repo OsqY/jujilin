@@ -46,6 +46,17 @@ updates:
   auto_check: true
   check_interval_hours: 24
 
+# Optional project-specific guidelines shown in HTML reports (Chapter 1 + sign-off checklist) and briefs.
+guidelines: []
+# - "Never change rounding precision without updating invoice snapshot tests"
+# - title: "Preserve audit trail columns"
+#   severity: "HIGH"
+#   category: "compliance"
+#   description: "All UPDATE paths must populate updated_at and updated_by."
+#   check_item: "Verified updated_at and updated_by remain populated"
+#   require_signoff: true
+#   modules: ["billing"]
+
 # Optional diff-risk & blast-radius budget (enforced by `jujilin ci check`).
 # budget:
 #   max_files: 10

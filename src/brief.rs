@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use crate::config::RoutingConfig;
+use crate::config::{ResolvedGuideline, RoutingConfig};
 use crate::db::LiveDbReport;
 use crate::i18n::{Lang, detect_lang_from_text};
 use crate::routing;
@@ -274,4 +274,27 @@ pub fn build_repo_brief_with_options(
     let _ = writeln!(out, "```");
 
     out
+}
+
+/// Append resolved project/module/external-project guidelines to a Markdown brief.
+pub fn append_guidelines_section(out: &mut String, guidelines: &[ResolvedGuideline], lang: Lang) {
+    if guidelines.is_empty() {
+        return;
+    }
+    let s = lang.strings();
+    let _ = writeln!(out);
+    let _ = writeln!(out, "## {}", s.project_guidelines);
+    for g in guidelines {
+        let sev = if g.severity.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", lang.risk_label(&g.severity))
+        };
+        let desc = if g.description.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" — {}", g.description)
+        };
+        let _ = writeln!(out, "- **[{}]**{sev} {}{desc}", g.scope_label, g.title);
+    }
 }

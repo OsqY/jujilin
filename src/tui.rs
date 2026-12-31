@@ -21,7 +21,7 @@ use ratatui::{Frame, Terminal};
 use crate::audit::{self, AuditReport};
 use crate::branding;
 use crate::cli::Stage;
-use crate::config::{CONFIG_FILENAME, JujilinConfig};
+use crate::config::{CONFIG_FILENAME, JujilinConfig, ResolvedGuideline};
 use crate::db::LiveDbReport;
 use crate::diff::{self, DiffBundle, LineKind};
 use crate::i18n;
@@ -147,6 +147,7 @@ pub struct RunSnapshot {
     pub audit: Option<AuditReport>,
     pub diffs: DiffBundle,
     pub risk_report: Option<DiffRiskReport>,
+    pub guidelines: Vec<ResolvedGuideline>,
 }
 
 impl RunSnapshot {
@@ -283,6 +284,7 @@ impl AppState {
                 blast.as_ref(),
                 &self.config.budget,
             ));
+            let guidelines = self.config.resolve_guidelines(&scope);
 
             snapshots.push(RunSnapshot {
                 task_id: id,
@@ -301,6 +303,7 @@ impl AppState {
                 audit,
                 diffs,
                 risk_report,
+                guidelines,
             });
         }
 
@@ -882,6 +885,7 @@ impl AppState {
             dossier_sha: &run.hash,
             approval: run.approval.as_ref(),
             config_project_name: &self.config.display_project_name(&self.root),
+            guidelines: &run.guidelines,
             lang,
             theme,
         });
@@ -1540,6 +1544,16 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                         format!("  ✗ budget: {v}"),
                         Style::default().fg(Color::Red),
                     )));
+                }
+            }
+            if !run.guidelines.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    format!("Project Guidelines ({})", run.guidelines.len()),
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                )));
+                for g in &run.guidelines {
+                    lines.push(Line::from(format!("  • [{}] {}", g.scope_label, g.title)));
                 }
             }
         }

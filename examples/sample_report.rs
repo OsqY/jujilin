@@ -390,6 +390,7 @@ diff --git a/src/orders/service.rs b/src/orders/service.rs
         dossier_sha: &sha,
         approval: Some(&approval),
         config_project_name: "orders-platform",
+        guidelines: &[],
         lang: jujilin::i18n::Lang::En,
         theme: jujilin::i18n::ThemeMode::Auto,
     });

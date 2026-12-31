@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use crate::audit::AuditReport;
 use crate::branding::ResolvedBranding;
 use crate::cli::Stage;
+use crate::config::ResolvedGuideline;
 use crate::db::LiveDbReport;
 use crate::diff::{DiffBundle, FileDiff, LineKind};
 use crate::i18n::{Lang, ThemeMode};
@@ -26,6 +27,7 @@ pub struct RenderContext<'a> {
     pub dossier_sha: &'a str,
     pub approval: Option<&'a Approval>,
     pub config_project_name: &'a str,
+    pub guidelines: &'a [ResolvedGuideline],
     pub lang: Lang,
     pub theme: ThemeMode,
 }
@@ -558,6 +560,47 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
             let _ = writeln!(out, "<li>{}</li>", escape_html(ac));
         }
         let _ = writeln!(out, "</ul>");
+    }
+    if !ctx.guidelines.is_empty() {
+        let _ = writeln!(
+            out,
+            r#"<div id="project-guidelines" style="margin-top:16px;"><h3>{}</h3>"#,
+            escape_html(s.project_guidelines)
+        );
+        for g in ctx.guidelines {
+            let sev_badge = if g.severity.trim().is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#" <span class="badge {}">{}</span>"#,
+                    risk_badge_class(&g.severity),
+                    escape_html(&lang.risk_label(&g.severity))
+                )
+            };
+            let cat_badge = if g.category.trim().is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#" <span class="badge badge-soft">{}</span>"#,
+                    escape_html(&lang.category_label(&g.category))
+                )
+            };
+            let desc_html = if g.description.trim().is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#"<div style="font-size:0.88rem;margin-top:4px;">{}</div>"#,
+                    escape_html(&g.description).replace('\n', "<br>")
+                )
+            };
+            let _ = writeln!(
+                out,
+                r#"<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><strong>{}</strong><span style="display:flex;gap:4px;flex-wrap:wrap;"><span class="badge badge-accent">{}</span>{cat_badge}{sev_badge}</span></div>{desc_html}</div>"#,
+                escape_html(&g.title),
+                escape_html(&g.scope_label)
+            );
+        }
+        let _ = writeln!(out, "</div>");
     }
     let _ = writeln!(out, "</div></section>");
 
@@ -1268,20 +1311,33 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
   <label><input type="checkbox"> <span>{}</span></label>
   <label><input type="checkbox"> <span>{}</span></label>
   <label><input type="checkbox"> <span>{}</span></label>
-  <label><input type="checkbox"> <span>{}</span></label>
-</div>
-<div style="margin-bottom:10px;"><input id="approve-note" class="filter-input" type="text" placeholder="{}" style="width:100%;"></div>
-<div class="approve-bar">
-  <code id="approve-cmd-text" class="approve-cmd" data-base-cmd="{}">{}</code>
-  <button id="copy-approve" class="btn btn-primary" type="button" data-label-copy-cmd="{}" data-label-copied="{}">{}</button>
-</div>
-</section>"#,
+  <label><input type="checkbox"> <span>{}</span></label>"#,
         escape_html(&ctx.scope.task_id),
         escape_html(s.check_1),
         escape_html(s.check_2),
         escape_html(s.check_3),
         escape_html(s.check_4),
         escape_html(s.check_5),
+    );
+    for g in ctx.guidelines {
+        if let Some(ref item) = g.check_item {
+            let _ = writeln!(
+                out,
+                r#"  <label><input type="checkbox"> <span><span class="badge badge-soft">{}</span> {}</span></label>"#,
+                escape_html(s.guideline_signoff_tag),
+                escape_html(item)
+            );
+        }
+    }
+    let _ = writeln!(
+        out,
+        r#"</div>
+<div style="margin-bottom:10px;"><input id="approve-note" class="filter-input" type="text" placeholder="{}" style="width:100%;"></div>
+<div class="approve-bar">
+  <code id="approve-cmd-text" class="approve-cmd" data-base-cmd="{}">{}</code>
+  <button id="copy-approve" class="btn btn-primary" type="button" data-label-copy-cmd="{}" data-label-copied="{}">{}</button>
+</div>
+</section>"#,
         escape_html(s.approve_note_placeholder),
         escape_html(&approve_cmd),
         escape_html(&approve_cmd),

@@ -217,6 +217,7 @@ fn multi_repo_scan_and_validation_and_html_render() {
         dossier_sha: &sha,
         approval: None,
         config_project_name: "orders-core",
+        guidelines: &[],
         lang: jujilin::i18n::Lang::En,
         theme: jujilin::i18n::ThemeMode::Auto,
     });
@@ -757,6 +758,7 @@ CREATE TRIGGER trg_orders_touch AFTER UPDATE ON orders BEGIN SELECT 1; END;
         dossier_sha: &sha,
         approval: None,
         config_project_name: "demo",
+        guidelines: &[],
         lang: jujilin::i18n::Lang::En,
         theme: jujilin::i18n::ThemeMode::Auto,
     });
@@ -1054,6 +1056,7 @@ fn v04_incremental_scan_db_cache_and_book_polish() {
         dossier_sha: "abcdef1234567890",
         approval: None,
         config_project_name: "demo",
+        guidelines: &[],
         lang: jujilin::i18n::Lang::En,
         theme: jujilin::i18n::ThemeMode::Auto,
     });
@@ -1318,6 +1321,7 @@ fn v05_spanish_unicode_symbols_latin1_and_utf16_support() {
         dossier_sha: "abcdef1234567890",
         approval: None,
         config_project_name: "demo-es",
+        guidelines: &[],
         lang: jujilin::i18n::Lang::Es,
         theme: jujilin::i18n::ThemeMode::Auto,
     });
@@ -1456,6 +1460,7 @@ fn v06_i18n_human_labels_dark_theme_and_delegation_routing() {
         dossier_sha: "abcdef1234567890",
         approval: None,
         config_project_name: "erp-es",
+        guidelines: &[],
         lang: Lang::Es,
         theme: ThemeMode::Dark,
     });
@@ -1489,6 +1494,7 @@ fn v06_i18n_human_labels_dark_theme_and_delegation_routing() {
         dossier_sha: "abcdef1234567890",
         approval: None,
         config_project_name: "erp-en",
+        guidelines: &[],
         lang: Lang::En,
         theme: ThemeMode::Auto,
     });
@@ -1613,6 +1619,7 @@ fn v06_rich_edge_cases_and_non_destructive_workspace_update() {
         dossier_sha: "abcdef1234567890",
         approval: None,
         config_project_name: "demo",
+        guidelines: &[],
         lang: Lang::En,
         theme: ThemeMode::Auto,
     });
@@ -1862,4 +1869,120 @@ modules:
             .unwrap();
     assert_eq!(updated.edge_cases[0].status, "verified");
     assert_eq!(updated.edge_cases[0].resolution_note, "Confirmed in TUI");
+}
+
+#[test]
+fn v071_project_and_module_custom_guidelines_in_html_and_brief() {
+    use jujilin::brief::append_guidelines_section;
+    use jujilin::config::JujilinConfig;
+    use jujilin::i18n::{Lang, ThemeMode};
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    fs::write(
+        root.join("jujilin.yaml"),
+        r#"project:
+  name: erp-acme
+guidelines:
+  - "Never drop audit columns on UPDATE"
+  - title: "Preserve rounding precision"
+    severity: "HIGH"
+    category: "compliance"
+    description: "Keep DECIMAL(18,4) across tax calculations."
+    check_item: "Verified DECIMAL(18,4) precision"
+    require_signoff: true
+  - title: "Inventory-only rule"
+    modules: ["inventory"]
+    description: "Must not show up in billing runs."
+external_projects:
+  - name: tax-adapter
+    path: ../tax-adapter
+    guidelines:
+      - "Validate tax payload schema v2"
+modules:
+  billing:
+    paths: ["src/billing/**"]
+    guidelines:
+      - "Keep invoice sequence monotonic"
+"#,
+    )
+    .unwrap();
+
+    let cfg = JujilinConfig::load_optional(root).unwrap();
+    let scope = Scope {
+        task_id: "g-1".to_string(),
+        title: "Billing rounding".to_string(),
+        project_name: "erp-acme".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec!["billing".to_string()],
+        symbols: vec![],
+        external_projects: vec![ExternalProjectEntry {
+            name: "tax-adapter".to_string(),
+            path: "../tax-adapter".to_string(),
+            role: "Tax sync".to_string(),
+            coupling: vec!["http:/tax".to_string()],
+            source: "config:global".to_string(),
+        }],
+        created_at: "2026-12-31T00:00:00Z".to_string(),
+    };
+
+    let resolved = cfg.resolve_guidelines(&scope);
+    assert_eq!(resolved.len(), 4, "got: {resolved:?}");
+    assert!(resolved.iter().all(|g| g.title != "Inventory-only rule"));
+
+    let mut dossier = Dossier::starter(&scope);
+    fill_valid_pre_edit_dossier(&scope, &mut dossier);
+    let branding = resolve_branding(root, None, None, None).unwrap();
+
+    let html_en = render_html(&RenderContext {
+        scope: &scope,
+        dossier: &dossier,
+        blast: None,
+        live_db: None,
+        audit: None,
+        diffs: &jujilin::diff::DiffBundle::default(),
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: "abcdef1234567890",
+        approval: None,
+        config_project_name: "erp-acme",
+        guidelines: &resolved,
+        lang: Lang::En,
+        theme: ThemeMode::Auto,
+    });
+    assert!(html_en.contains(r#"id="project-guidelines""#));
+    assert!(html_en.contains("Project Guidelines"));
+    assert!(html_en.contains("Never drop audit columns on UPDATE"));
+    assert!(html_en.contains("Preserve rounding precision"));
+    assert!(html_en.contains("Keep DECIMAL(18,4) across tax calculations."));
+    assert!(html_en.contains("Verified DECIMAL(18,4) precision"));
+    assert!(html_en.contains("Keep invoice sequence monotonic"));
+    assert!(html_en.contains("Validate tax payload schema v2"));
+    assert!(!html_en.contains("Inventory-only rule"));
+
+    let html_es = render_html(&RenderContext {
+        scope: &scope,
+        dossier: &dossier,
+        blast: None,
+        live_db: None,
+        audit: None,
+        diffs: &jujilin::diff::DiffBundle::default(),
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: "abcdef1234567890",
+        approval: None,
+        config_project_name: "erp-acme",
+        guidelines: &resolved,
+        lang: Lang::Es,
+        theme: ThemeMode::Auto,
+    });
+    assert!(html_es.contains("Lineamientos del Proyecto"));
+    assert!(html_es.contains("Lineamiento"));
+
+    let mut md = String::new();
+    append_guidelines_section(&mut md, &resolved, Lang::En);
+    assert!(md.contains("## Project Guidelines"));
+    assert!(md.contains("Validate tax payload schema v2"));
 }

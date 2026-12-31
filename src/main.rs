@@ -373,13 +373,15 @@ fn run(cli: Cli) -> Result<()> {
                     repos.push(ext.name.clone());
                 }
                 for name in repos {
-                    let md = brief::build_repo_brief_with_options(
+                    let mut md = brief::build_repo_brief_with_options(
                         &scope,
                         blast.as_ref(),
                         &name,
                         lang,
                         &config.routing,
                     );
+                    let guidelines = config.resolve_guidelines(&scope);
+                    brief::append_guidelines_section(&mut md, &guidelines, lang);
                     let path = briefs_dir.join(format!("{name}.md"));
                     fs::write(&path, md)?;
                     println!("  + {}", path.display());
@@ -401,13 +403,15 @@ fn run(cli: Cli) -> Result<()> {
             }
 
             let target = repo.unwrap_or_else(|| "primary".to_string());
-            let md = brief::build_repo_brief_with_options(
+            let mut md = brief::build_repo_brief_with_options(
                 &scope,
                 blast.as_ref(),
                 &target,
                 lang,
                 &config.routing,
             );
+            let guidelines = config.resolve_guidelines(&scope);
+            brief::append_guidelines_section(&mut md, &guidelines, lang);
             if let Some(p) = out {
                 if let Some(parent) = p.parent() {
                     fs::create_dir_all(parent)?;
@@ -670,6 +674,7 @@ fn run(cli: Cli) -> Result<()> {
             );
             let theme = i18n::resolve_theme(cli_theme.as_deref(), config.branding.as_ref());
 
+            let guidelines = config.resolve_guidelines(&scope);
             let html = renderer::render_html(&renderer::RenderContext {
                 scope: &scope,
                 dossier: &dossier,
@@ -683,6 +688,7 @@ fn run(cli: Cli) -> Result<()> {
                 dossier_sha: &dossier_hash,
                 approval: approval.as_ref(),
                 config_project_name: &config.display_project_name(&root),
+                guidelines: &guidelines,
                 lang,
                 theme,
             });

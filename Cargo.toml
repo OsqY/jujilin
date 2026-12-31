@@ -1,6 +1,6 @@
 [package]
 name = "jujilin"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2024"
 description = "General-purpose, stack-agnostic verification and change-control harness for large monoliths, multi-repo systems, and microservices"
 
