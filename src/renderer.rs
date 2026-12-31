@@ -1143,7 +1143,7 @@ fn render_file_diff(out: &mut String, idx: usize, fd: &FileDiff) {
     let _ = writeln!(
         out,
         r#"<div id="diff-file-{idx}" class="diff-file" data-diff-file data-diff-path="{}">"#,
-        escape_html(&fd.path.to_ascii_lowercase())
+        escape_html(&fd.path.to_lowercase())
     );
     let _ = writeln!(
         out,

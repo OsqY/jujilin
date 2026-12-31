@@ -14,7 +14,7 @@ use jujilin::state::{
 };
 use jujilin::{
     audit, branding, brief, cache, ci, db, diff, doctor, gate, git_policy, installer, portal,
-    renderer, scanner, schema, setup, state, verify,
+    renderer, scanner, schema, setup, state, tui, verify,
 };
 
 fn main() {
@@ -1529,6 +1529,11 @@ fn run(cli: Cli) -> Result<()> {
             }
             println!("{}", res.path_note);
             Ok(())
+        }
+
+        Commands::Tui { dir } => {
+            let root = resolve_dir(dir)?;
+            tui::run_tui(&root)
         }
 
         Commands::Gate { .. } => unreachable!("handled in main"),

@@ -19,4 +19,5 @@ pub mod scanner;
 pub mod schema;
 pub mod setup;
 pub mod state;
+pub mod tui;
 pub mod verify;

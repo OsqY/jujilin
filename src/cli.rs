@@ -362,6 +362,13 @@ pub enum Commands {
         dir: Option<PathBuf>,
     },
 
+    /// Launch the live interactive TUI control panel (with Vim mode)
+    Tui {
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+
     /// Lifecycle hook gate handlers (stdin/stdout JSON protocol; always exits 0)
     Gate {
         #[command(subcommand)]

@@ -67,23 +67,48 @@ fn run_git_diff(dir: &Path) -> String {
 
     if head_check.is_ok_and(|o| o.status.success())
         && let Ok(out) = Command::new("git")
-            .args(["-C", &dir_str, "diff", "--no-color", "--unified=3", "HEAD"])
+            .args([
+                "-c",
+                "core.quotepath=false",
+                "-C",
+                &dir_str,
+                "diff",
+                "--no-color",
+                "--unified=3",
+                "HEAD",
+            ])
             .output()
         && out.status.success()
     {
-        return String::from_utf8_lossy(&out.stdout).to_string();
+        return crate::scanner::decode_bytes_lossy(&out.stdout).into_owned();
     }
 
     // Fallback for repos with no commits yet.
     let mut combined = String::new();
     for args in [
-        ["-C", dir_str.as_ref(), "diff", "--no-color", "--cached"],
-        ["-C", dir_str.as_ref(), "diff", "--no-color", "--unified=3"],
+        [
+            "-c",
+            "core.quotepath=false",
+            "-C",
+            dir_str.as_ref(),
+            "diff",
+            "--no-color",
+            "--cached",
+        ],
+        [
+            "-c",
+            "core.quotepath=false",
+            "-C",
+            dir_str.as_ref(),
+            "diff",
+            "--no-color",
+            "--unified=3",
+        ],
     ] {
         if let Ok(out) = Command::new("git").args(args).output()
             && out.status.success()
         {
-            combined.push_str(&String::from_utf8_lossy(&out.stdout));
+            combined.push_str(crate::scanner::decode_bytes_lossy(&out.stdout).as_ref());
         }
     }
     combined
@@ -133,9 +158,14 @@ pub fn parse_unified_diff(repo_name: &str, raw: &str) -> Vec<FileDiff> {
         if let Some(rest) = line.strip_prefix("diff --git ") {
             flush_file(&mut files, &mut current_file, &mut current_hunk);
             let path = rest
-                .split_whitespace()
-                .nth(1)
-                .map(|s| s.trim_start_matches("b/").to_string())
+                .rsplit_once(" \"b/")
+                .map(|(_, p)| p.trim_end_matches('"').to_string())
+                .or_else(|| rest.rsplit_once(" b/").map(|(_, p)| p.to_string()))
+                .or_else(|| {
+                    rest.split_whitespace()
+                        .nth(1)
+                        .map(|s| s.trim_matches('"').trim_start_matches("b/").to_string())
+                })
                 .unwrap_or_else(|| rest.to_string());
             current_file = Some(FileDiff {
                 repo: repo_name.to_string(),
@@ -161,9 +191,17 @@ pub fn parse_unified_diff(repo_name: &str, raw: &str) -> Vec<FileDiff> {
                 file.status = "renamed".to_string();
                 continue;
             }
+            if let Some(rhs) = line.strip_prefix("+++ ") {
+                let cleaned = rhs.trim().trim_matches('"');
+                if cleaned != "/dev/null"
+                    && let Some(stripped) = cleaned.strip_prefix("b/")
+                {
+                    file.path = stripped.to_string();
+                }
+                continue;
+            }
             if line.starts_with("index ")
                 || line.starts_with("--- ")
-                || line.starts_with("+++ ")
                 || line.starts_with("\\ No newline")
             {
                 continue;

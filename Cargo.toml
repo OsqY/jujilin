@@ -1,6 +1,6 @@
 [package]
 name = "jujilin"
-version = "0.4.2"
+version = "0.5.0"
 edition = "2024"
 description = "General-purpose, stack-agnostic verification and change-control harness for large monoliths, multi-repo systems, and microservices"
 
@@ -13,9 +13,11 @@ anyhow = "1"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
 hex = "0.4"
 ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
+ratatui = "0.29"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

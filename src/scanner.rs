@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
@@ -69,6 +70,70 @@ fn is_probably_binary(bytes: &[u8]) -> bool {
     bytes[..check_len].contains(&0)
 }
 
+/// Windows-1252 mapping for the 0x80..=0x9F control/punctuation range.
+const CP1252_HIGH: [char; 32] = [
+    '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}', '\u{017D}', '\u{008F}',
+    '\u{0090}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
+];
+
+fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> String {
+    let iter = bytes.as_chunks::<2>().0.iter().map(|&pair| {
+        if little_endian {
+            u16::from_le_bytes(pair)
+        } else {
+            u16::from_be_bytes(pair)
+        }
+    });
+    char::decode_utf16(iter)
+        .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
+}
+
+fn decode_cp1252(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|&b| {
+            if (0x80..=0x9F).contains(&b) {
+                CP1252_HIGH[(b - 0x80) as usize]
+            } else {
+                b as char
+            }
+        })
+        .collect()
+}
+
+/// Decode text file bytes with support for UTF-8 (with/without BOM), UTF-16 LE/BE (with BOM),
+/// and legacy Windows-1252 / ISO-8859-1 (common in legacy Spanish/Latin-1 code & SQL scripts).
+/// Returns `None` for binary files containing NUL bytes (without a UTF-16 BOM).
+pub fn decode_text_bytes(bytes: &[u8]) -> Option<Cow<'_, str>> {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return std::str::from_utf8(rest)
+            .ok()
+            .map(Cow::Borrowed)
+            .or_else(|| Some(Cow::Owned(decode_cp1252(rest))));
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return Some(Cow::Owned(decode_utf16_bytes(rest, true)));
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return Some(Cow::Owned(decode_utf16_bytes(rest, false)));
+    }
+    if is_probably_binary(bytes) {
+        return None;
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return Some(Cow::Borrowed(s));
+    }
+    Some(Cow::Owned(decode_cp1252(bytes)))
+}
+
+/// Decode bytes as text, preferring `decode_text_bytes` and falling back to lossy UTF-8.
+pub fn decode_bytes_lossy(bytes: &[u8]) -> Cow<'_, str> {
+    decode_text_bytes(bytes).unwrap_or_else(|| String::from_utf8_lossy(bytes))
+}
+
 fn walk_repo_files(repo_root: &Path, mut visit: impl FnMut(&str, &str, (u64, u32, u64))) {
     let walker = WalkBuilder::new(repo_root)
         .hidden(false)
@@ -96,10 +161,7 @@ fn walk_repo_files(repo_root: &Path, mut visit: impl FnMut(&str, &str, (u64, u32
         }
         let stamp = cache::file_mtime_key(&meta);
         let Ok(bytes) = fs::read(path) else { continue };
-        if is_probably_binary(&bytes) {
-            continue;
-        }
-        let Ok(content) = std::str::from_utf8(&bytes) else {
+        let Some(content) = decode_text_bytes(&bytes) else {
             continue;
         };
         let rel_path = path
@@ -107,7 +169,7 @@ fn walk_repo_files(repo_root: &Path, mut visit: impl FnMut(&str, &str, (u64, u32
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        visit(&rel_path, content, stamp);
+        visit(&rel_path, content.as_ref(), stamp);
     }
 }
 

@@ -1057,3 +1057,267 @@ fn self_install_copies_binary_to_target_dir() {
     let res2 = install_self(Some(&dst_dir)).unwrap();
     assert!(res2.target_path.exists());
 }
+
+#[test]
+fn v05_tui_vim_navigation_and_ex_commands() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+    use jujilin::tui::{AppState, DetailTab, InputMode, Pane};
+
+    let press = |code: KeyCode| KeyEvent::new_with_kind(code, KeyModifiers::NONE, KeyEventKind::Press);
+    let release = |code: KeyCode| KeyEvent::new_with_kind(code, KeyModifiers::NONE, KeyEventKind::Release);
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    fs::write(
+        root.join("jujilin.yaml"),
+        "# keep comment\nproject:\n  name: tui-demo\nstrict_gate: false\nenforce_planned_files: false\n",
+    )
+    .unwrap();
+
+    // Create two runs: run-a (valid pre-edit) and run-b (starter/blocked).
+    for (id, title, valid) in [
+        ("run-a", "Alpha valid run", true),
+        ("run-b", "Beta blocked run", false),
+    ] {
+        let rdir = jujilin::state::run_dir(root, id);
+        let scope = Scope {
+            task_id: id.to_string(),
+            title: title.to_string(),
+            project_name: "tui-demo".to_string(),
+            primary_repo: root.to_string_lossy().to_string(),
+            modules: vec![],
+            symbols: vec![],
+            external_projects: vec![],
+            created_at: "2026-12-31T00:00:00Z".to_string(),
+        };
+        let mut dossier = Dossier::starter(&scope);
+        if valid {
+            fill_valid_pre_edit_dossier(&scope, &mut dossier);
+        }
+        write_json(&rdir.join("scope.json"), &scope).unwrap();
+        write_json(&rdir.join("dossier.json"), &dossier).unwrap();
+    }
+    write_active_run(root, "run-a").unwrap();
+
+    let mut app = AppState::new(root).unwrap();
+    assert_eq!(app.filtered_count(), 2);
+    assert_eq!(app.selected_run().unwrap().task_id, "run-a");
+
+    // Release events are ignored (Windows double-fire protection).
+    app.handle_key(release(KeyCode::Char('j')));
+    assert_eq!(app.selected_run().unwrap().task_id, "run-a");
+
+    // Vim j/k/gg/G navigation.
+    app.handle_key(press(KeyCode::Char('j')));
+    assert_eq!(app.selected_run().unwrap().task_id, "run-b");
+    app.handle_key(press(KeyCode::Char('k')));
+    assert_eq!(app.selected_run().unwrap().task_id, "run-a");
+    app.handle_key(press(KeyCode::Char('G')));
+    assert_eq!(app.selected_run().unwrap().task_id, "run-b");
+    app.handle_key(press(KeyCode::Char('g')));
+    app.handle_key(press(KeyCode::Char('g')));
+    assert_eq!(app.selected_run().unwrap().task_id, "run-a");
+
+    // Pane & tab switching via h/l/Tab/1-6.
+    app.handle_key(press(KeyCode::Tab));
+    assert_eq!(app.focus(), Pane::Detail);
+    app.handle_key(press(KeyCode::Char('l')));
+    assert_eq!(app.tab(), DetailTab::Workflow);
+    app.handle_key(press(KeyCode::Char('h')));
+    assert_eq!(app.tab(), DetailTab::Overview);
+    app.handle_key(press(KeyCode::Char('4')));
+    assert_eq!(app.tab(), DetailTab::EdgeCases);
+
+    // Search filter `/` and Esc clear.
+    app.handle_key(press(KeyCode::Char('/')));
+    assert_eq!(app.mode(), &InputMode::Search);
+    app.handle_key(press(KeyCode::Char('b')));
+    app.handle_key(press(KeyCode::Char('e')));
+    app.handle_key(press(KeyCode::Char('t')));
+    app.handle_key(press(KeyCode::Char('a')));
+    app.handle_key(press(KeyCode::Enter));
+    assert_eq!(app.filtered_count(), 1);
+    assert_eq!(app.selected_run().unwrap().task_id, "run-b");
+    app.handle_key(press(KeyCode::Char('/')));
+    app.handle_key(press(KeyCode::Esc));
+    assert_eq!(app.filtered_count(), 2);
+
+    // Help overlay `?`.
+    app.handle_key(press(KeyCode::Char('?')));
+    assert_eq!(app.mode(), &InputMode::Help);
+    app.handle_key(press(KeyCode::Esc));
+    assert_eq!(app.mode(), &InputMode::Normal);
+
+    // Ex-commands: `:use run-a`, `:render pre`, `:approve`, `:audit`, `:strict`, `:lock`, `:q`.
+    app.execute_command("use run-a");
+    assert_eq!(app.active_run(), Some("run-a"));
+
+    app.execute_command("render pre");
+    assert!(root.join(".jujilin/runs/run-a/01-pre-edit-review.html").exists());
+
+    app.execute_command("approve Looks great");
+    assert!(root.join(".jujilin/runs/run-a/approval.json").exists());
+
+    app.execute_command("audit");
+    assert!(root.join(".jujilin/runs/run-a/briefs/blind-audit.md").exists());
+
+    app.execute_command("strict");
+    assert!(app.config().strict_gate);
+    app.execute_command("lock");
+    assert!(app.config().enforce_planned_files);
+    let yaml = fs::read_to_string(root.join("jujilin.yaml")).unwrap();
+    assert!(yaml.contains("# keep comment"));
+    assert!(yaml.contains("strict_gate: true"));
+    assert!(yaml.contains("enforce_planned_files: true"));
+
+    app.execute_command("q");
+    assert!(app.should_quit());
+}
+
+#[test]
+fn v05_spanish_unicode_symbols_latin1_and_utf16_support() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+    use jujilin::diff::collect_diffs;
+    use jujilin::tui::AppState;
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.name", "T"]).current_dir(root).status().unwrap();
+
+    // 1. UTF-8 file where byte offset 6 lands inside a multi-byte Spanish character (`ñ`, `í`, `ó`).
+    let accented_dir = root.join("src/módulo facturación");
+    fs::create_dir_all(&accented_dir).unwrap();
+    let accented_path = accented_dir.join("cálculo_año.sql");
+    fs::write(
+        &accented_path,
+        "-- año fiscal\n-- día hábil\n// código de facturación\nSELECT * FROM facturación;\n",
+    )
+    .unwrap();
+    Command::new("git").args(["add", "."]).current_dir(root).status().unwrap();
+    Command::new("git").args(["commit", "-q", "-m", "inicial"]).current_dir(root).status().unwrap();
+
+    // Modify accented file with spaces to verify unescaped git diff paths.
+    fs::write(
+        &accented_path,
+        "-- año fiscal\n-- día hábil\n// código de facturación\nSELECT total, año FROM facturación WHERE cliente = 'Peña';\n",
+    )
+    .unwrap();
+
+    // 2. Legacy Windows-1252 / Latin-1 encoded SQL file (0xF3 = ó, 0xF1 = ñ, 0x80 = €).
+    let cp1252_sql: &[u8] = &[
+        b'C', b'R', b'E', b'A', b'T', b'E', b' ', b'P', b'R', b'O', b'C', b'E', b'D', b'U', b'R', b'E', b' ',
+        b's', b'p', b'_', b'f', b'a', b'c', b't', b'u', b'r', b'a', b'c', b'i', 0xF3, b'n', b'\n',
+        b'U', b'P', b'D', b'A', b'T', b'E', b' ', b'f', b'a', b'c', b't', b'u', b'r', b'a', b'c', b'i', 0xF3, b'n',
+        b' ', b'S', b'E', b'T', b' ', b'm', b'o', b'n', b'e', b'd', b'a', b' ', b'=', b' ', b'\'', 0x80, b'\'', b'\n',
+        b'f', b'u', b'n', b'c', b't', b'i', b'o', b'n', b' ', b'c', b'a', b'l', b'c', b'u', b'l', b'a', b'r', b'_',
+        b'c', b'o', b'm', b'i', b's', b'i', 0xF3, b'n', b'(', b')', b' ', b'{', b' ', b'a', 0xF1, b'o', b';',
+        b' ', b'F', b'A', b'C', b'T', b'U', b'R', b'A', b'C', b'I', 0xD3, b'N', b';', b' ', b'}', b'\n',
+    ];
+    fs::write(root.join("src/legacy_cp1252.sql"), cp1252_sql).unwrap();
+
+    // 3. UTF-16 LE BOM SQL file (e.g. SSMS export).
+    let utf16_text = "CREATE TRIGGER trg_año ON facturación\nBEGIN SELECT 1; END;\n";
+    let mut utf16_bytes = vec![0xFF, 0xFE];
+    for unit in utf16_text.encode_utf16() {
+        utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    fs::write(root.join("src/ssms_utf16.sql"), &utf16_bytes).unwrap();
+
+    let scope = Scope {
+        task_id: "es-1".to_string(),
+        title: "Revisión de FACTURACIÓN y año".to_string(),
+        project_name: "demo-es".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec!["facturación".to_string()],
+        external_projects: vec![],
+        created_at: "2026-12-31T00:00:00Z".to_string(),
+    };
+
+    // Scan must not panic on UTF-8 byte boundary 6 and must decode both CP1252 & UTF-16 LE files.
+    let blast = scan_scope(&scope, &scope.symbols, 20, 100, false).unwrap();
+    assert!(
+        blast.matches.iter().any(|m| m.path.contains("legacy_cp1252.sql")),
+        "expected CP1252 match, got: {:?}",
+        blast.matches
+    );
+    assert!(
+        blast.matches.iter().any(|m| m.path.contains("legacy_cp1252.sql") && m.snippet.contains('€')),
+        "expected € decoded from CP1252 0x80"
+    );
+    assert!(
+        blast.matches.iter().any(|m| m.path.contains("ssms_utf16.sql")),
+        "expected UTF-16 LE BOM match, got: {:?}",
+        blast.matches
+    );
+    assert!(
+        blast.sql_findings.iter().any(|f| f.kind == "stored_proc" && f.path.contains("legacy_cp1252.sql")),
+        "expected stored_proc finding in CP1252 file, got: {:?}",
+        blast.sql_findings
+    );
+    assert!(
+        blast.sql_findings.iter().any(|f| f.kind == "write_update" && f.path.contains("legacy_cp1252.sql")),
+        "expected write_update finding in CP1252 file, got: {:?}",
+        blast.sql_findings
+    );
+    assert!(
+        blast.sql_findings.iter().any(|f| f.kind == "trigger" && f.path.contains("ssms_utf16.sql")),
+        "expected trigger finding in UTF-16 LE file, got: {:?}",
+        blast.sql_findings
+    );
+    assert!(
+        blast.call_graph.iter().any(|e| e.caller_symbol == "calcular_comisión"),
+        "expected Unicode call-graph identifier 'calcular_comisión', got: {:?}",
+        blast.call_graph
+    );
+
+    // Git diff must preserve unescaped Spanish path with spaces.
+    let diffs = collect_diffs(&scope).unwrap();
+    assert!(
+        diffs
+            .files
+            .iter()
+            .any(|f| f.path == "src/módulo facturación/cálculo_año.sql"),
+        "expected unescaped accented path with spaces, got: {:?}",
+        diffs.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+    );
+
+    // HTML book renders Spanish accents cleanly.
+    let mut dossier = Dossier::starter(&scope);
+    fill_valid_pre_edit_dossier(&scope, &mut dossier);
+    let branding = resolve_branding(root, None, None, None).unwrap();
+    let html = render_html(&RenderContext {
+        scope: &scope,
+        dossier: &dossier,
+        blast: Some(&blast),
+        live_db: None,
+        audit: None,
+        diffs: &diffs,
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: "abcdef1234567890",
+        approval: None,
+        config_project_name: "demo-es",
+    });
+    assert!(html.contains("src/módulo facturación/cálculo_año.sql"));
+    assert!(html.contains("Peña"));
+
+    // TUI search matches uppercase `FACTURACIÓN` with lowercase query `facturación`.
+    let rdir = jujilin::state::run_dir(root, "es-1");
+    write_json(&rdir.join("scope.json"), &scope).unwrap();
+    write_json(&rdir.join("dossier.json"), &dossier).unwrap();
+    write_active_run(root, "es-1").unwrap();
+
+    let press = |code: KeyCode| KeyEvent::new_with_kind(code, KeyModifiers::NONE, KeyEventKind::Press);
+    let mut app = AppState::new(root).unwrap();
+    app.handle_key(press(KeyCode::Char('/')));
+    for ch in "facturación".chars() {
+        app.handle_key(press(KeyCode::Char(ch)));
+    }
+    app.handle_key(press(KeyCode::Enter));
+    assert_eq!(app.filtered_count(), 1);
+    assert_eq!(app.selected_run().unwrap().task_id, "es-1");
+}

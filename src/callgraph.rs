@@ -22,17 +22,17 @@ pub struct CallEdge {
 fn def_regexes() -> Vec<Regex> {
     [
         // Rust: pub fn foo( / async fn foo(
-        r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]",
+        r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([\p{L}_][\p{L}\p{N}_]*)\s*[<(]",
         // TS/JS/PHP: function foo( / async function foo(
-        r"(?m)^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
+        r"(?m)^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([\p{L}_][\p{L}\p{N}_]*)\s*\(",
         // Python / Ruby: def foo(
-        r"(?m)^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\b",
+        r"(?m)^\s*(?:async\s+)?def\s+([\p{L}_][\p{L}\p{N}_]*)\b",
         // Go: func (r *T) foo( / func foo(
-        r"(?m)^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(",
+        r"(?m)^\s*func\s+(?:\([^)]*\)\s*)?([\p{L}_][\p{L}\p{N}_]*)\s*\(",
         // Java / C# / Kotlin-ish method definitions
-        r"(?m)^\s*(?:public|private|protected|internal|static|async|override|virtual|\s)+[A-Za-z0-9_<>\[\],\s]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
+        r"(?m)^\s*(?:public|private|protected|internal|static|async|override|virtual|\s)+[\p{L}\p{N}_<>\[\],\s]+\s+([\p{L}_][\p{L}\p{N}_]*)\s*\(",
         // SQL stored procedures / functions / packages
-        r"(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:PROCEDURE|PROC|FUNCTION)\s+(?:\[?\w+\]?\.)?\[?([A-Za-z_][A-Za-z0-9_]*)\]?",
+        r"(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:PROCEDURE|PROC|FUNCTION)\s+(?:\[?\w+\]?\.)?\[?([\p{L}_][\p{L}\p{N}_]*)\]?",
     ]
     .iter()
     .filter_map(|p| Regex::new(p).ok())
@@ -52,7 +52,7 @@ fn extract_defs(def_res: &[Regex], content: &str) -> Vec<(usize, String)> {
         for cap in re.captures_iter(content) {
             if let Some(m) = cap.get(1) {
                 let name = m.as_str().to_string();
-                if name.len() >= 3 && !is_keyword(&name) {
+                if name.chars().count() >= 3 && !is_keyword(&name) {
                     let line_idx = content[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
                     defs.push((line_idx, name));
                 }
@@ -81,7 +81,7 @@ impl CallGraphBuilder {
             tracked_symbols: tracked_symbols.to_vec(),
             sym_lowers: tracked_symbols
                 .iter()
-                .map(|s| s.to_ascii_lowercase())
+                .map(|s| s.to_lowercase())
                 .collect(),
             edges: Vec::new(),
             seen_edges: BTreeSet::new(),
@@ -113,7 +113,7 @@ impl CallGraphBuilder {
         if self.tracked_symbols.is_empty() || self.is_full() {
             return;
         }
-        let lower_content = content.to_ascii_lowercase();
+        let lower_content = content.to_lowercase();
         if !self.sym_lowers.iter().any(|s| lower_content.contains(s.as_str())) {
             return;
         }
@@ -136,14 +136,14 @@ impl CallGraphBuilder {
 
         for (idx, line) in content.lines().enumerate() {
             let line_num = idx + 1;
-            let lower = line.to_ascii_lowercase();
+            let lower = line.to_lowercase();
             let Some(sym_pos) = self.sym_lowers.iter().position(|s| lower.contains(s.as_str()))
             else {
                 continue;
             };
             if let Some((def_line, def_name)) = defs.iter().rev().find(|(ln, _)| *ln <= line_num) {
                 let callee = self.tracked_symbols[sym_pos].clone();
-                if def_name.eq_ignore_ascii_case(&callee) {
+                if def_name.to_lowercase() == callee.to_lowercase() {
                     continue;
                 }
                 let key = (
@@ -224,11 +224,11 @@ impl Pass2Scanner {
             return;
         }
         // Quick lowercase substring pre-filter before running regexes.
-        let lower_content = content.to_ascii_lowercase();
+        let lower_content = content.to_lowercase();
         let active_callees: Vec<(&String, &Regex)> = self
             .call_res
             .iter()
-            .filter(|(name, _)| lower_content.contains(&name.to_ascii_lowercase()))
+            .filter(|(name, _)| lower_content.contains(&name.to_lowercase()))
             .collect();
         if active_callees.is_empty() {
             return;

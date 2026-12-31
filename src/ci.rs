@@ -122,6 +122,8 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
 fn collect_changed_files(root: &Path, base_ref: Option<&str>) -> Vec<String> {
     let args: Vec<String> = if let Some(b) = base_ref {
         vec![
+            "-c".to_string(),
+            "core.quotepath=false".to_string(),
             "-C".to_string(),
             root.to_string_lossy().to_string(),
             "diff".to_string(),
@@ -130,6 +132,8 @@ fn collect_changed_files(root: &Path, base_ref: Option<&str>) -> Vec<String> {
         ]
     } else {
         vec![
+            "-c".to_string(),
+            "core.quotepath=false".to_string(),
             "-C".to_string(),
             root.to_string_lossy().to_string(),
             "diff".to_string(),

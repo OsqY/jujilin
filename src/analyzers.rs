@@ -55,7 +55,7 @@ impl AnalyzerSet {
             }
 
             let q = r#"[`"'\[\s]*"#;
-            let end = r#"(?:[`"'\]]|\b|$)"#;
+            let end = r#"(?:[`"'\]]|\b|\s|[(),;=]|$)"#;
 
             // Multi-line SQL DDL rules (evaluated over a 4-line sliding window).
             let multi_patterns: [(&str, String); 4] = [
@@ -166,7 +166,10 @@ impl AnalyzerSet {
             let snippet: String = trimmed.chars().take(200).collect();
 
             // Multi-line SQL DDL check starting at lines starting with CREATE.
-            if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("create") {
+            if trimmed
+                .get(..6)
+                .is_some_and(|p| p.eq_ignore_ascii_case("create"))
+            {
                 let end_idx = (i + 4).min(lines.len());
                 let window = lines[i..end_idx].join(" ");
                 for (sym, kind, re) in &self.multiline_sql_rules {

@@ -199,10 +199,38 @@ jujilin audit record --verdict PASS|CONCERNS|REJECT --reviewer fresh-agent \
 jujilin handoff
 ```
 
+## Interactive TUI (Vim Mode)
+
+Launch the live terminal control panel to monitor runs, hook gates, blast-radius scans, DB objects, verification status, and approve changes directly with Vim keybindings:
+
+```bash
+jujilin tui [--dir <path>]
+```
+
+The UI auto-refreshes every 1.5s while in `NORMAL` mode as your AI agent updates `.jujilin/` state.
+
+| Key / Command | Action |
+| :--- | :--- |
+| `j` / `k`, `↑` / `↓` | Move run selection / scroll detail pane |
+| `Ctrl+d` / `Ctrl+u`, `PgDn` / `PgUp` | Half-page jump |
+| `gg` / `G` | Jump to top / bottom |
+| `h` / `l`, `←` / `→`, `Tab` / `Shift+Tab` | Switch pane / cycle detail tabs |
+| `1`–`6` | Jump directly to `Overview`, `Workflow`, `Impacts/DB`, `Edge Cases`, `Diff/Verify`, `Audit` |
+| `Enter` | Set active run (Runs pane) / open HTML book (Detail pane) |
+| `/` | Live filter runs by ID, title, stage, or risk |
+| `:` | Enter ex-command mode |
+| `a` | Approve selected run (confirmation overlay) |
+| `o` / `p` | Open HTML verification book / open multi-run archive portal |
+| `s` / `v` / `b` | Run scan / run verify / generate blind audit brief |
+| `?` / `r` / `q` | Toggle help overlay / reload state / quit |
+
+Ex-commands: `:q`/`:quit`, `:use [id]`, `:approve [note]`, `:render [pre|final]`, `:open [pre|final|portal]`, `:portal`, `:scan`, `:verify`, `:audit`, `:strict` (toggle `strict_gate`), `:lock` (toggle `enforce_planned_files`), `:r`/`:refresh`, `:h`/`:help`.
+
 ## Command Reference
 
 | Command | Purpose |
 | :--- | :--- |
+| `jujilin tui [--dir <path>]` | Launch the live interactive TUI control panel with Vim mode |
 | `jujilin setup [--adapter antigravity\|claude\|all] [--local-only] [--force]` | Scaffold config, hooks, skill, and `AGENTS.md`/`CLAUDE.md` |
 | `jujilin git sync \| status` | Apply or inspect `.gitignore` and local-only `.git/info/exclude` rules |
 | `jujilin doctor` | Verify git, config, branding, external repo paths, DB CLIs, hooks, git policy |

@@ -386,10 +386,10 @@ fn matched_symbols_in(haystack: &str, symbols: &[String]) -> Vec<String> {
     if symbols.is_empty() {
         return Vec::new();
     }
-    let lower = haystack.to_ascii_lowercase();
+    let lower = haystack.to_lowercase();
     symbols
         .iter()
-        .filter(|s| lower.contains(&s.to_ascii_lowercase()))
+        .filter(|s| lower.contains(&s.to_lowercase()))
         .cloned()
         .collect()
 }
@@ -672,7 +672,7 @@ pub fn inspect_databases_cached(
             };
 
             if !out.status.success() {
-                let err_txt = String::from_utf8_lossy(&out.stderr);
+                let err_txt = crate::scanner::decode_bytes_lossy(&out.stderr);
                 report.warnings.push(format!(
                     "Database '{}' query '{qname}' failed: {}",
                     db.name,
@@ -682,7 +682,7 @@ pub fn inspect_databases_cached(
             }
 
             db_succeeded = true;
-            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stdout = crate::scanner::decode_bytes_lossy(&out.stdout);
             let parsed_all = if matches!(engine.as_str(), "sqlite" | "sqlite3") {
                 match parse_sqlite_json(&db.name, &stdout, symbols, true) {
                     Ok(objs) => objs,

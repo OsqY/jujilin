@@ -128,7 +128,15 @@ pub fn find_tracked_matches(root: &Path, patterns: &[String]) -> Vec<String> {
             continue;
         }
         if let Ok(out) = Command::new("git")
-            .args(["-C", &root.to_string_lossy(), "ls-files", "--", trimmed])
+            .args([
+                "-c",
+                "core.quotepath=false",
+                "-C",
+                &root.to_string_lossy(),
+                "ls-files",
+                "--",
+                trimmed,
+            ])
             .output()
             && out.status.success()
         {
