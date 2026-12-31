@@ -355,6 +355,13 @@ pub enum Commands {
         action: CacheAction,
     },
 
+    /// Install this binary to your user bin directory and (on Windows) add it to User PATH
+    SelfInstall {
+        /// Custom installation directory
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+
     /// Lifecycle hook gate handlers (stdin/stdout JSON protocol; always exits 0)
     Gate {
         #[command(subcommand)]

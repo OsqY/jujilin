@@ -13,8 +13,8 @@ use jujilin::state::{
     Scope, WorkflowStep, compute_run_hash, resolve_external_spec,
 };
 use jujilin::{
-    audit, branding, brief, cache, ci, db, diff, doctor, gate, git_policy, portal, renderer,
-    scanner, schema, setup, state, verify,
+    audit, branding, brief, cache, ci, db, diff, doctor, gate, git_policy, installer, portal,
+    renderer, scanner, schema, setup, state, verify,
 };
 
 fn main() {
@@ -33,6 +33,11 @@ fn main() {
 }
 
 fn real_main() -> i32 {
+    // Double-clicking jujilin.exe in Windows Explorer launches an interactive self-installer.
+    if std::env::args_os().len() == 1 && installer::launched_from_explorer() {
+        return installer::run_interactive_explorer_installer();
+    }
+
     let cli = Cli::parse();
 
     // Hook gates MUST always exit 0 with valid JSON on stdout.
@@ -1514,6 +1519,17 @@ fn run(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+
+        Commands::SelfInstall { dir } => {
+            let res = installer::install_self(dir.as_deref())?;
+            if res.copied {
+                println!("Installed jujilin to {}", res.target_path.display());
+            } else {
+                println!("Already running from {}", res.target_path.display());
+            }
+            println!("{}", res.path_note);
+            Ok(())
+        }
 
         Commands::Gate { .. } => unreachable!("handled in main"),
     }

@@ -1043,3 +1043,17 @@ fn v04_incremental_scan_db_cache_and_book_polish() {
     assert!(html.contains(r#"id="print-btn""#));
     assert!(html.contains("Audit Verdict"));
 }
+
+#[test]
+fn self_install_copies_binary_to_target_dir() {
+    use jujilin::installer::install_self;
+
+    let ws = tempdir().unwrap();
+    let dst_dir = ws.path().join("bin");
+    let res = install_self(Some(&dst_dir)).unwrap();
+    assert!(res.copied);
+    assert!(res.target_path.exists());
+    // Re-running succeeds idempotently.
+    let res2 = install_self(Some(&dst_dir)).unwrap();
+    assert!(res2.target_path.exists());
+}

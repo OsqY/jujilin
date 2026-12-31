@@ -6,17 +6,17 @@ A general-purpose, stack-agnostic **verification and change-control harness** bu
 
 ## Install
 
-### Prebuilt Binaries (Windows / Linux / macOS)
-
-Download the latest release from **[GitHub Releases](https://github.com/OsqY/jujilin/releases/latest)** (`jujilin-v*-x86_64-pc-windows-msvc.zip`, `jujilin-v*-x86_64-unknown-linux-gnu.tar.gz`, `jujilin-v*-aarch64-apple-darwin.tar.gz`, plus `SHA256SUMS.txt`).
-
-On **Windows (PowerShell)**:
+### Windows (One-Line PowerShell Installer)
 
 ```powershell
-# Download and extract jujilin.exe, then put it on your PATH (e.g. $HOME\.local\bin)
-Expand-Archive jujilin-v0.4.1-x86_64-pc-windows-msvc.zip -DestinationPath "$HOME\.local\bin"
-jujilin --version
+irm https://raw.githubusercontent.com/OsqY/jujilin/main/install.ps1 | iex
 ```
+
+Or download `jujilin-v*-x86_64-pc-windows-msvc.zip` from **[GitHub Releases](https://github.com/OsqY/jujilin/releases/latest)**, extract `jujilin.exe`, and **double-click it** (it launches an interactive installer that copies itself to `%LOCALAPPDATA%\jujilin\bin` and adds it to your User `PATH`). You can also run `jujilin.exe self-install` from a terminal.
+
+### Prebuilt Binaries (Linux / macOS / Windows)
+
+Download from **[GitHub Releases](https://github.com/OsqY/jujilin/releases/latest)** (`x86_64-pc-windows-msvc.zip`, `x86_64-unknown-linux-gnu.tar.gz`, `aarch64-apple-darwin.tar.gz`, plus `SHA256SUMS.txt`).
 
 ### From Source (Cargo)
 
@@ -223,6 +223,7 @@ jujilin handoff
 | `jujilin portal [--out ...]` | Compile branded multi-run archive at `.jujilin/index.html` |
 | `jujilin ci check [--base <ref>] [--require-approval] [--require-audit] [--pr-comment <path>]` | CI/PR enforcement gate + Markdown summary |
 | `jujilin cache status \| clear` | Inspect or clear `.jujilin/cache/` |
+| `jujilin self-install [--dir <path>]` | Install binary to user bin dir (`%LOCALAPPDATA%\jujilin\bin` on Windows) and update User PATH |
 | `jujilin runs` / `use <id>` / `status` / `schema` | Multi-run management & JSON schema printout |
 | `jujilin gate pre-edit \| post-edit` | Lifecycle hook protocol handlers (always exit `0`) |
 
