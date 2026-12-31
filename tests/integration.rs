@@ -456,15 +456,26 @@ fn verify_staleness_and_characterization_snapshots() {
 
     assert_eq!(list_runs(root).unwrap(), vec!["ver-1"]);
 
-    // Capture JSON before/after snapshot (different key order, one changed value).
+    // Capture JSON before/after snapshot using temp files (shell-quoting safe on Windows & Unix).
+    let before_file = root.join(".jujilin/snap_before.json");
+    let after_file = root.join(".jujilin/snap_after.json");
+    fs::create_dir_all(before_file.parent().unwrap()).unwrap();
+    fs::write(&before_file, r#"{"b":2,"a":1}"#).unwrap();
+    fs::write(&after_file, r#"{"a":1,"b":3}"#).unwrap();
     let (before_cmd, after_cmd) = if cfg!(target_os = "windows") {
-        (r#"echo {"b":2,"a":1}"#, r#"echo {"a":1,"b":3}"#)
+        (
+            format!("type {}", before_file.display()),
+            format!("type {}", after_file.display()),
+        )
     } else {
-        (r#"printf '{"b":2,"a":1}'"#, r#"printf '{"a":1,"b":3}'"#)
+        (
+            format!("cat {}", before_file.display()),
+            format!("cat {}", after_file.display()),
+        )
     };
-    capture_snapshot(root, run_id, "before", "patch-dto", before_cmd, None).unwrap();
+    capture_snapshot(root, run_id, "before", "patch-dto", &before_cmd, None).unwrap();
     let (_after, diff_opt) =
-        capture_snapshot(root, run_id, "after", "patch-dto", after_cmd, None).unwrap();
+        capture_snapshot(root, run_id, "after", "patch-dto", &after_cmd, None).unwrap();
     let snap = diff_opt.unwrap();
     assert!(snap.changed);
     assert!(snap.diff_lines.iter().any(|l| l.kind == "del" && l.text.contains("\"b\": 2")));

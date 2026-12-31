@@ -18,6 +18,21 @@ use jujilin::{
 };
 
 fn main() {
+    // Windows defaults to a 1 MB main-thread stack, which debug builds of large clap enums can overflow.
+    let builder = std::thread::Builder::new()
+        .name("jujilin-main".to_string())
+        .stack_size(8 * 1024 * 1024);
+    let handle = builder
+        .spawn(real_main)
+        .expect("failed to spawn main thread");
+    match handle.join() {
+        Ok(0) => {}
+        Ok(code) => std::process::exit(code),
+        Err(e) => std::panic::resume_unwind(e),
+    }
+}
+
+fn real_main() -> i32 {
     let cli = Cli::parse();
 
     // Hook gates MUST always exit 0 with valid JSON on stdout.
@@ -26,13 +41,14 @@ fn main() {
             GateCommand::PreEdit => gate::run_pre_edit_hook(),
             GateCommand::PostEdit => gate::run_post_edit_hook(),
         }
-        return;
+        return 0;
     }
 
     if let Err(err) = run(cli) {
         eprintln!("error: {err:#}");
-        std::process::exit(1);
+        return 1;
     }
+    0
 }
 
 fn resolve_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
