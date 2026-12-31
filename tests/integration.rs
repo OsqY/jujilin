@@ -457,24 +457,14 @@ fn verify_staleness_and_characterization_snapshots() {
     assert_eq!(list_runs(root).unwrap(), vec!["ver-1"]);
 
     // Capture JSON before/after snapshot (different key order, one changed value).
-    capture_snapshot(
-        root,
-        run_id,
-        "before",
-        "patch-dto",
-        r#"printf '{"b":2,"a":1}'"#,
-        None,
-    )
-    .unwrap();
-    let (_after, diff_opt) = capture_snapshot(
-        root,
-        run_id,
-        "after",
-        "patch-dto",
-        r#"printf '{"a":1,"b":3}'"#,
-        None,
-    )
-    .unwrap();
+    let (before_cmd, after_cmd) = if cfg!(target_os = "windows") {
+        (r#"echo {"b":2,"a":1}"#, r#"echo {"a":1,"b":3}"#)
+    } else {
+        (r#"printf '{"b":2,"a":1}'"#, r#"printf '{"a":1,"b":3}'"#)
+    };
+    capture_snapshot(root, run_id, "before", "patch-dto", before_cmd, None).unwrap();
+    let (_after, diff_opt) =
+        capture_snapshot(root, run_id, "after", "patch-dto", after_cmd, None).unwrap();
     let snap = diff_opt.unwrap();
     assert!(snap.changed);
     assert!(snap.diff_lines.iter().any(|l| l.kind == "del" && l.text.contains("\"b\": 2")));

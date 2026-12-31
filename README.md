@@ -6,6 +6,20 @@ A general-purpose, stack-agnostic **verification and change-control harness** bu
 
 ## Install
 
+### Prebuilt Binaries (Windows / Linux / macOS)
+
+Download the latest release from **[GitHub Releases](https://github.com/OsqY/jujilin/releases/latest)** (`jujilin-v*-x86_64-pc-windows-msvc.zip`, `jujilin-v*-x86_64-unknown-linux-gnu.tar.gz`, `jujilin-v*-aarch64-apple-darwin.tar.gz`, plus `SHA256SUMS.txt`).
+
+On **Windows (PowerShell)**:
+
+```powershell
+# Download and extract jujilin.exe, then put it on your PATH (e.g. $HOME\.local\bin)
+Expand-Archive jujilin-v0.4.1-x86_64-pc-windows-msvc.zip -DestinationPath "$HOME\.local\bin"
+jujilin --version
+```
+
+### From Source (Cargo)
+
 ```bash
 # Install directly from GitHub
 cargo install --git https://github.com/OsqY/jujilin

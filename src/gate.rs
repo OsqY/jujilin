@@ -106,8 +106,9 @@ pub fn classify_shell_command(cmd: &str) -> ShellSafety {
         return ShellSafety::Safe;
     }
 
-    // Strip harmless redirections so `2>&1` and `>/dev/null` never trigger false positives.
-    let safe_redir_re = Regex::new(r"(?:\d*>&\d+|>>?\s*/dev/null)").expect("valid safe_redir_re");
+    // Strip harmless redirections so `2>&1`, `>/dev/null`, and Windows `>NUL` never trigger false positives.
+    let safe_redir_re =
+        Regex::new(r"(?i)(?:\d*>&\d+|>>?\s*(?:/dev/null|NUL)\b)").expect("valid safe_redir_re");
     let cleaned = safe_redir_re.replace_all(trimmed, " ").to_string();
 
     // Allow pure `jujilin` invocations if no mutating redirection remains.
@@ -454,6 +455,7 @@ mod tests {
         assert_eq!(classify_shell_command("jujilin scan 2>&1"), ShellSafety::Safe);
         assert_eq!(classify_shell_command("git status && git diff --stat"), ShellSafety::Safe);
         assert_eq!(classify_shell_command("rg discount_rate src/ 2>/dev/null"), ShellSafety::Safe);
+        assert_eq!(classify_shell_command("rg discount_rate src/ 2>NUL"), ShellSafety::Safe);
         assert_eq!(
             classify_shell_command("cat > .jujilin/runs/t1/dossier.json"),
             ShellSafety::Safe

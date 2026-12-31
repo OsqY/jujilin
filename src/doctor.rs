@@ -244,7 +244,12 @@ pub fn run_doctor(root: &Path) -> Vec<DoctorCheck> {
         let mut db_status = CheckStatus::Ok;
         for db in &cfg.databases {
             if let Some(bin) = crate::db::cli_binary_for_engine(&db.engine) {
-                let has_bin = Command::new("which")
+                let finder = if cfg!(target_os = "windows") {
+                    "where"
+                } else {
+                    "which"
+                };
+                let has_bin = Command::new(finder)
                     .arg(bin)
                     .output()
                     .is_ok_and(|o| o.status.success());
