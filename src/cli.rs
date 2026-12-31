@@ -349,10 +349,30 @@ pub enum Commands {
         dir: Option<PathBuf>,
     },
 
+    /// Inspect or clear local incremental scan and DB introspection caches
+    Cache {
+        #[command(subcommand)]
+        action: CacheAction,
+    },
+
     /// Lifecycle hook gate handlers (stdin/stdout JSON protocol; always exits 0)
     Gate {
         #[command(subcommand)]
         hook: GateCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheAction {
+    /// Show cache directory size and entry counts
+    Status {
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Remove .jujilin/cache/
+    Clear {
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
 }
 
@@ -594,6 +614,14 @@ pub enum DbAction {
         /// Include all objects even if they don't match tracked symbols
         #[arg(long)]
         all_objects: bool,
+
+        /// Cache TTL in seconds for live DB introspection (0 disables caching)
+        #[arg(long, default_value_t = 3600)]
+        ttl: u64,
+
+        /// Bypass DB cache and re-query the database
+        #[arg(long)]
+        refresh: bool,
 
         /// Project root directory (defaults to current directory)
         #[arg(long)]

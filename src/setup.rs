@@ -198,6 +198,13 @@ Follow these steps strictly for every non-trivial bug fix or feature request:
      jujilin portal
      ```
    - Present `02-final-verification.html` with the summary of verified results.
+
+5. **Unbiased handoff & blind audit (optional / recommended for high-risk work):**
+   ```bash
+   jujilin audit brief --run <id>    # strips prior agent claims (or: jujilin handoff --blind)
+   jujilin audit record --verdict PASS|CONCERNS|REJECT --reviewer fresh-agent --summary "..."
+   jujilin cache status              # inspect local incremental scan & DB TTL caches
+   ```
 "#;
 
 const STARTER_AGENTS_MD: &str = r#"# Project Verification Rules (jujilin)

@@ -250,11 +250,14 @@ fn main() {
                 hop: 2,
             },
         ],
+        cache_hits: 14,
+        cache_misses: 3,
     };
 
     let live_db = LiveDbReport {
         generated_at: "2026-12-30T21:00:08Z".to_string(),
         databases_inspected: 1,
+        cache_hits: 1,
         symbols: vec!["orders".to_string(), "discount_rate".to_string()],
         objects: vec![
             DbObject {

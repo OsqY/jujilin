@@ -360,6 +360,43 @@
     });
   }
 
+  // ---------- Print / Export PDF ----------
+  const printBtn = document.getElementById('print-btn');
+  if (printBtn) {
+    printBtn.addEventListener('click', () => window.print());
+  }
+
+  // ---------- Auto Copy Button on Code Blocks ----------
+  document.querySelectorAll('pre.code-block').forEach((pre) => {
+    const parent = pre.parentNode;
+    if (!parent || parent.classList?.contains('code-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'code-wrap';
+    parent.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'code-copy-btn';
+    btn.textContent = 'Copy';
+    btn.addEventListener('click', async () => {
+      const txt = pre.textContent || '';
+      try {
+        await navigator.clipboard.writeText(txt);
+        btn.textContent = 'Copied!';
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        btn.textContent = 'Copied!';
+      }
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+    });
+    wrap.appendChild(btn);
+  });
+
   // ---------- Persistent Review Checklist ----------
   const checkContainer = document.getElementById('review-checklist');
   if (checkContainer) {

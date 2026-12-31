@@ -30,6 +30,8 @@ pub struct LiveDbReport {
     pub generated_at: String,
     pub databases_inspected: usize,
     #[serde(default)]
+    pub cache_hits: usize,
+    #[serde(default)]
     pub symbols: Vec<String>,
     #[serde(default)]
     pub objects: Vec<DbObject>,
@@ -570,9 +572,23 @@ pub fn inspect_databases(
     symbols: &[String],
     include_all: bool,
 ) -> LiveDbReport {
+    inspect_databases_cached(base_dir, databases, symbols, include_all, 0, true)
+}
+
+/// Cached read-only database introspection with configurable TTL (in seconds).
+/// Never caches DSN or credentials—only object DDL metadata.
+pub fn inspect_databases_cached(
+    base_dir: &Path,
+    databases: &[DatabaseConfig],
+    symbols: &[String],
+    include_all: bool,
+    ttl_secs: u64,
+    refresh: bool,
+) -> LiveDbReport {
     let mut report = LiveDbReport {
         generated_at: chrono::Utc::now().to_rfc3339(),
         databases_inspected: 0,
+        cache_hits: 0,
         symbols: symbols.to_vec(),
         objects: Vec::new(),
         warnings: Vec::new(),
@@ -580,6 +596,25 @@ pub fn inspect_databases(
 
     for db in databases {
         let engine = db.engine.to_ascii_lowercase();
+
+        // Check TTL cache first unless refresh requested.
+        if !refresh
+            && ttl_secs > 0
+            && let Some(cached) = crate::cache::load_db_cache(base_dir, &db.name, ttl_secs)
+        {
+            report.databases_inspected += 1;
+            report.cache_hits += 1;
+            for mut obj in cached.objects {
+                let hay = format!("{} {} {} {}", obj.schema, obj.name, obj.parent_table, obj.definition);
+                let matched = matched_symbols_in(&hay, symbols);
+                if include_all || symbols.is_empty() || !matched.is_empty() {
+                    obj.matched_symbols = matched;
+                    report.objects.push(obj);
+                }
+            }
+            continue;
+        }
+
         let Some(bin) = cli_binary_for_engine(&engine) else {
             report
                 .warnings
@@ -615,6 +650,7 @@ pub fn inspect_databases(
         }
 
         let mut db_succeeded = false;
+        let mut raw_db_objects: Vec<DbObject> = Vec::new();
         for (qname, sql) in queries {
             let inv = match build_cli_invocation(&engine, &effective_dsn, &sql) {
                 Ok(i) => i,
@@ -647,23 +683,37 @@ pub fn inspect_databases(
 
             db_succeeded = true;
             let stdout = String::from_utf8_lossy(&out.stdout);
-            if matches!(engine.as_str(), "sqlite" | "sqlite3") {
-                match parse_sqlite_json(&db.name, &stdout, symbols, include_all) {
-                    Ok(objs) => report.objects.extend(objs),
-                    Err(e) => report.warnings.push(format!("{e}")),
+            let parsed_all = if matches!(engine.as_str(), "sqlite" | "sqlite3") {
+                match parse_sqlite_json(&db.name, &stdout, symbols, true) {
+                    Ok(objs) => objs,
+                    Err(e) => {
+                        report.warnings.push(format!("{e}"));
+                        Vec::new()
+                    }
                 }
             } else {
-                report
-                    .objects
-                    .extend(parse_tsv_objects(&db.name, &engine, &stdout, symbols, include_all));
+                parse_tsv_objects(&db.name, &engine, &stdout, symbols, true)
+            };
+
+            for obj in &parsed_all {
+                if include_all || symbols.is_empty() || !obj.matched_symbols.is_empty() {
+                    report.objects.push(obj.clone());
+                }
             }
+            raw_db_objects.extend(parsed_all);
         }
 
         if db_succeeded {
             report.databases_inspected += 1;
+            if ttl_secs > 0 {
+                let _ = crate::cache::save_db_cache(base_dir, &db.name, &engine, &raw_db_objects);
+            }
         }
     }
 
+    report
+        .objects
+        .sort_by(|a, b| (&a.database, &a.kind, &a.schema, &a.name).cmp(&(&b.database, &b.kind, &b.schema, &b.name)));
     report
 }
 

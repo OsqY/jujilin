@@ -730,6 +730,29 @@ section.card > h2 {
   margin: 8px 0 0;
 }
 
+.code-wrap {
+  position: relative;
+}
+
+.code-copy-btn {
+  position: absolute;
+  top: 14px;
+  right: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.78);
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.code-copy-btn:hover {
+  border-color: var(--primary);
+  color: #fff;
+}
+
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -987,7 +1010,7 @@ footer.footer {
 /* ---------- Print ---------- */
 
 @media print {
-  .sidebar, .sidebar-backdrop, .chapter-pager, .btn, .filter-bar {
+  .sidebar, .sidebar-backdrop, .chapter-pager, .btn, .filter-bar, .code-copy-btn {
     display: none !important;
   }
   .topbar {
@@ -1114,6 +1137,7 @@ footer.footer {
 <span class="badge badge-warn">RISK: HIGH</span>
 <span class="badge badge-ok">APPROVED (oscar)</span>
 <button id="view-toggle" class="btn" type="button">All Chapters</button>
+<button id="print-btn" class="btn" type="button" title="Print or save as PDF">PDF / Print</button>
 <button id="theme-toggle" class="btn" type="button">Dark Mode</button>
 </div></div></header>
 <main class="book-content">
@@ -1124,6 +1148,7 @@ footer.footer {
 <div class="kpi-card"><div class="kpi-label">Edge Cases</div><div class="kpi-value">2</div><div class="kpi-sub">0 need check</div></div>
 <div class="kpi-card"><div class="kpi-label">Diff Footprint</div><div class="kpi-value">2 files</div><div class="kpi-sub">+4 / -3 lines</div></div>
 <div class="kpi-card"><div class="kpi-label">Verification</div><div class="kpi-value">3 / 3</div><div class="kpi-sub">Passing checks</div></div>
+<div class="kpi-card"><div class="kpi-label">Audit Verdict</div><div class="kpi-value">PASS</div><div class="kpi-sub">fresh-auditor-agent (blind)</div></div>
 </div>
 <div class="status-banner status-banner-ok"><strong>Ready for review:</strong> all 2 external repo(s) checked and no unresolved <code>needs_human_check</code> blockers.</div>
 <div class="problem-body">
@@ -1695,6 +1720,43 @@ END; $$;</pre>
       setTimeout(() => { copyBtn.textContent = 'Copy Command'; }, 1500);
     });
   }
+
+  // ---------- Print / Export PDF ----------
+  const printBtn = document.getElementById('print-btn');
+  if (printBtn) {
+    printBtn.addEventListener('click', () => window.print());
+  }
+
+  // ---------- Auto Copy Button on Code Blocks ----------
+  document.querySelectorAll('pre.code-block').forEach((pre) => {
+    const parent = pre.parentNode;
+    if (!parent || parent.classList?.contains('code-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'code-wrap';
+    parent.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'code-copy-btn';
+    btn.textContent = 'Copy';
+    btn.addEventListener('click', async () => {
+      const txt = pre.textContent || '';
+      try {
+        await navigator.clipboard.writeText(txt);
+        btn.textContent = 'Copied!';
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        btn.textContent = 'Copied!';
+      }
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+    });
+    wrap.appendChild(btn);
+  });
 
   // ---------- Persistent Review Checklist ----------
   const checkContainer = document.getElementById('review-checklist');

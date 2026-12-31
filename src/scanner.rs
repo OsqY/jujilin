@@ -7,6 +7,7 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::analyzers::{AnalyzerSet, ContractFinding, SqlFinding};
+use crate::cache::{self, FileDefCache};
 use crate::callgraph::{CallEdge, CallGraphBuilder};
 use crate::state::Scope;
 
@@ -29,6 +30,10 @@ pub struct BlastRadiusReport {
     pub contract_findings: Vec<ContractFinding>,
     #[serde(default)]
     pub call_graph: Vec<CallEdge>,
+    #[serde(default)]
+    pub cache_hits: usize,
+    #[serde(default)]
+    pub cache_misses: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,7 +69,7 @@ fn is_probably_binary(bytes: &[u8]) -> bool {
     bytes[..check_len].contains(&0)
 }
 
-fn walk_repo_files(repo_root: &Path, mut visit: impl FnMut(&str, &str)) {
+fn walk_repo_files(repo_root: &Path, mut visit: impl FnMut(&str, &str, (u64, u32, u64))) {
     let walker = WalkBuilder::new(repo_root)
         .hidden(false)
         .git_ignore(true)
@@ -85,11 +90,11 @@ fn walk_repo_files(repo_root: &Path, mut visit: impl FnMut(&str, &str)) {
             continue;
         }
         let path = entry.path();
-        if let Ok(meta) = entry.metadata()
-            && meta.len() > MAX_FILE_BYTES
-        {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.len() > MAX_FILE_BYTES {
             continue;
         }
+        let stamp = cache::file_mtime_key(&meta);
         let Ok(bytes) = fs::read(path) else { continue };
         if is_probably_binary(&bytes) {
             continue;
@@ -102,12 +107,12 @@ fn walk_repo_files(repo_root: &Path, mut visit: impl FnMut(&str, &str)) {
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        visit(&rel_path, content);
+        visit(&rel_path, content, stamp);
     }
 }
 
 /// Scan primary repository and every external project listed in `scope`.
-/// Streaming two-pass design: no file-count cap and minimal memory footprint even on huge monoliths.
+/// Streaming two-pass design with incremental `FileDefCache` and deterministic output ordering.
 pub fn scan_scope(
     scope: &Scope,
     symbols: &[String],
@@ -138,10 +143,14 @@ pub fn scan_scope(
         sql_findings: Vec::new(),
         contract_findings: Vec::new(),
         call_graph: Vec::new(),
+        cache_hits: 0,
+        cache_misses: 0,
     };
+    let primary_root = Path::new(&scope.primary_repo);
+    let mut file_cache = FileDefCache::load(primary_root);
     let mut cg_builder = CallGraphBuilder::new(symbols);
 
-    // Pass 1: symbol matches + sliding-window SQL/contract analysis + 1-hop call-graph defs.
+    // Pass 1: symbol matches + sliding-window SQL/contract analysis + cached 1-hop call-graph defs.
     for (repo_name, repo_path_str) in &targets {
         let repo_root = Path::new(repo_path_str);
         if !repo_root.exists() {
@@ -152,8 +161,8 @@ pub fn scan_scope(
         }
         report.repos_scanned += 1;
 
-        walk_repo_files(repo_root, |rel_path, content| {
-            cg_builder.feed_pass1(repo_name, rel_path, content);
+        walk_repo_files(repo_root, |rel_path, content, stamp| {
+            cg_builder.feed_pass1_cached(repo_name, rel_path, content, Some(&mut file_cache), Some(stamp));
 
             if report.sql_findings.len() < MAX_STRUCTURAL_TOTAL
                 || report.contract_findings.len() < MAX_STRUCTURAL_TOTAL
@@ -211,7 +220,7 @@ pub fn scan_scope(
         });
     }
 
-    // Pass 2: streaming walk across all repos for 2-hop callers (zero RAM retention of file contents).
+    // Pass 2: streaming walk across all repos for 2-hop callers (reusing FileDefCache).
     if cg_builder.has_one_hop_symbols() && !cg_builder.is_full() {
         let mut pass2 = cg_builder.into_pass2();
         for (repo_name, repo_path_str) in &targets {
@@ -222,14 +231,32 @@ pub fn scan_scope(
             if !repo_root.exists() {
                 continue;
             }
-            walk_repo_files(repo_root, |rel_path, content| {
-                pass2.feed_file(repo_name, rel_path, content);
+            walk_repo_files(repo_root, |rel_path, content, stamp| {
+                pass2.feed_file_cached(repo_name, rel_path, content, Some(&mut file_cache), Some(stamp));
             });
         }
         report.call_graph = pass2.finish();
     } else {
         report.call_graph = cg_builder.finish();
     }
+
+    report.cache_hits = file_cache.hits;
+    report.cache_misses = file_cache.misses;
+    let _ = file_cache.save_if_dirty(primary_root);
+
+    // Deterministic sorting for byte-stable briefs and optimal LLM prompt-cache hits.
+    report
+        .matches
+        .sort_by(|a, b| (&a.repo, &a.path, a.line, &a.symbol).cmp(&(&b.repo, &b.path, b.line, &b.symbol)));
+    report
+        .sql_findings
+        .sort_by(|a, b| (&a.repo, &a.path, a.line, &a.kind).cmp(&(&b.repo, &b.path, b.line, &b.kind)));
+    report
+        .contract_findings
+        .sort_by(|a, b| (&a.repo, &a.path, a.line, &a.kind).cmp(&(&b.repo, &b.path, b.line, &b.kind)));
+    report
+        .call_graph
+        .sort_by(|a, b| (a.hop, &a.caller_repo, &a.caller_file, a.caller_line, &a.caller_symbol).cmp(&(b.hop, &b.caller_repo, &b.caller_file, b.caller_line, &b.caller_symbol)));
 
     Ok(report)
 }

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use jujilin::cli::{
-    AuditAction, CiAction, Cli, Commands, DbAction, GateCommand, GitAction, RecordAction,
-    ScopeAction, SnapshotAction, Stage,
+    AuditAction, CacheAction, CiAction, Cli, Commands, DbAction, GateCommand, GitAction,
+    RecordAction, ScopeAction, SnapshotAction, Stage,
 };
 use jujilin::config::{CONFIG_FILENAME, DatabaseConfig, JujilinConfig, find_project_root};
 use jujilin::state::{
@@ -13,8 +13,8 @@ use jujilin::state::{
     Scope, WorkflowStep, compute_run_hash, resolve_external_spec,
 };
 use jujilin::{
-    audit, branding, brief, ci, db, diff, doctor, gate, git_policy, portal, renderer, scanner,
-    schema, setup, state, verify,
+    audit, branding, brief, cache, ci, db, diff, doctor, gate, git_policy, portal, renderer,
+    scanner, schema, setup, state, verify,
 };
 
 fn main() {
@@ -486,12 +486,15 @@ fn run(cli: Cli) -> Result<()> {
             state::write_json(&run_dir.join("blast-radius.json"), &report)?;
 
             println!(
-                "Scanned {} repo(s) for {} pattern(s): {} match(es), {} SQL finding(s), {} contract finding(s){}",
+                "Scanned {} repo(s) for {} pattern(s): {} match(es), {} SQL finding(s), {} contract finding(s), {} call-graph edge(s) [cache: {} hit / {} miss]{}",
                 report.repos_scanned,
                 report.symbols.len(),
                 report.total_matches,
                 report.sql_findings.len(),
                 report.contract_findings.len(),
+                report.call_graph.len(),
+                report.cache_hits,
+                report.cache_misses,
                 if report.truncated { " (truncated)" } else { "" }
             );
             for warn in &report.warnings {
@@ -860,6 +863,8 @@ fn run(cli: Cli) -> Result<()> {
                 name,
                 schemas,
                 all_objects,
+                ttl,
+                refresh,
                 dir,
             } => {
                 let root = resolve_dir(dir)?;
@@ -884,12 +889,20 @@ fn run(cli: Cli) -> Result<()> {
                     );
                 }
 
-                let report = db::inspect_databases(&root, &targets, &scope.symbols, all_objects);
+                let report = db::inspect_databases_cached(
+                    &root,
+                    &targets,
+                    &scope.symbols,
+                    all_objects,
+                    ttl,
+                    refresh,
+                );
                 state::write_json(&run_dir.join("db-objects.json"), &report)?;
                 println!(
-                    "Inspected {} database(s): {} object(s) matched",
+                    "Inspected {} database(s): {} object(s) matched [cache hits: {}]",
                     report.databases_inspected,
-                    report.objects.len()
+                    report.objects.len(),
+                    report.cache_hits
                 );
                 for w in &report.warnings {
                     eprintln!("warning: {w}");
@@ -1462,6 +1475,29 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+
+        Commands::Cache { action } => match action {
+            CacheAction::Status { dir } => {
+                let root = resolve_dir(dir)?;
+                let st = cache::cache_status(&root);
+                println!("Cache dir:  {}", st.dir.display());
+                println!("Exists:     {}", st.exists);
+                println!("File defs:  {} cached file(s)", st.file_def_entries);
+                println!("DB caches:  {} database(s)", st.db_cache_files);
+                println!("Total size: {} bytes", st.total_bytes);
+                Ok(())
+            }
+            CacheAction::Clear { dir } => {
+                let root = resolve_dir(dir)?;
+                let removed = cache::clear_cache(&root)?;
+                if removed {
+                    println!("Cleared {}", cache::cache_root(&root).display());
+                } else {
+                    println!("No cache directory to clear.");
+                }
+                Ok(())
+            }
+        },
 
         Commands::Gate { .. } => unreachable!("handled in main"),
     }

@@ -706,6 +706,29 @@ section.card > h2 {
   margin: 8px 0 0;
 }
 
+.code-wrap {
+  position: relative;
+}
+
+.code-copy-btn {
+  position: absolute;
+  top: 14px;
+  right: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.78);
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.code-copy-btn:hover {
+  border-color: var(--primary);
+  color: #fff;
+}
+
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -963,7 +986,7 @@ footer.footer {
 /* ---------- Print ---------- */
 
 @media print {
-  .sidebar, .sidebar-backdrop, .chapter-pager, .btn, .filter-bar {
+  .sidebar, .sidebar-backdrop, .chapter-pager, .btn, .filter-bar, .code-copy-btn {
     display: none !important;
   }
   .topbar {

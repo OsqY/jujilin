@@ -947,3 +947,98 @@ fn v03_blind_audit_isolates_bias_and_gates_ci() {
     assert!(!stale_ci.passed);
     assert!(stale_ci.errors.iter().any(|e| e.contains("stale")));
 }
+
+#[test]
+fn v04_incremental_scan_db_cache_and_book_polish() {
+    use jujilin::cache::{cache_status, clear_cache};
+    use jujilin::config::DatabaseConfig;
+    use jujilin::db::inspect_databases_cached;
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/orders.rs"),
+        "pub fn update_order(discount_rate: f64) -> f64 { discount_rate }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/caller.rs"),
+        "pub fn run() { update_order(0.1); }\n",
+    )
+    .unwrap();
+
+    let scope = Scope {
+        task_id: "c1".to_string(),
+        title: "Cache test".to_string(),
+        project_name: "demo".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec![],
+        symbols: vec!["discount_rate".to_string()],
+        external_projects: vec![],
+        created_at: "2026-12-31T00:00:00Z".to_string(),
+    };
+
+    // First scan populates cache (misses > 0).
+    let s1 = scan_scope(&scope, &scope.symbols, 20, 100, false).unwrap();
+    assert!(s1.cache_misses > 0);
+    // Second scan on unchanged files hits cache (hits > 0) and is deterministically ordered.
+    let s2 = scan_scope(&scope, &scope.symbols, 20, 100, false).unwrap();
+    assert!(s2.cache_hits > 0);
+    assert_eq!(s1.matches.len(), s2.matches.len());
+    assert_eq!(s1.call_graph, s2.call_graph);
+
+    // DB TTL cache hits on second call without re-querying sqlite3.
+    let has_sqlite = Command::new("sqlite3").arg("--version").output().is_ok_and(|o| o.status.success());
+    if has_sqlite {
+        let db_file = root.join("cache_test.db");
+        let st = Command::new("sqlite3")
+            .arg(&db_file)
+            .arg("CREATE TABLE orders (id INT); CREATE VIEW v_orders AS SELECT id FROM orders;")
+            .status()
+            .unwrap();
+        assert!(st.success());
+
+        let db_cfg = vec![DatabaseConfig {
+            name: "local_cache_db".to_string(),
+            engine: "sqlite".to_string(),
+            dsn: Some(db_file.to_string_lossy().to_string()),
+            dsn_env: None,
+            schemas: vec![],
+        }];
+        let d1 = inspect_databases_cached(root, &db_cfg, &["orders".to_string()], false, 3600, false);
+        assert_eq!(d1.cache_hits, 0);
+        let d2 = inspect_databases_cached(root, &db_cfg, &["orders".to_string()], false, 3600, false);
+        assert_eq!(d2.cache_hits, 1);
+        assert_eq!(d2.objects.len(), d1.objects.len());
+        let d3 = inspect_databases_cached(root, &db_cfg, &["orders".to_string()], false, 3600, true);
+        assert_eq!(d3.cache_hits, 0);
+    }
+
+    let st = cache_status(root);
+    assert!(st.exists);
+    assert!(st.file_def_entries > 0);
+    assert!(clear_cache(root).unwrap());
+    assert!(!cache_status(root).exists);
+
+    // HTML book includes print button and Audit Verdict KPI card.
+    let mut dossier = Dossier::starter(&scope);
+    fill_valid_pre_edit_dossier(&scope, &mut dossier);
+    let branding = resolve_branding(root, None, None, None).unwrap();
+    let html = render_html(&RenderContext {
+        scope: &scope,
+        dossier: &dossier,
+        blast: Some(&s2),
+        live_db: None,
+        audit: None,
+        diffs: &jujilin::diff::DiffBundle::default(),
+        snapshots: &[],
+        branding: &branding,
+        stage: Stage::PreEdit,
+        dossier_sha: "abcdef1234567890",
+        approval: None,
+        config_project_name: "demo",
+    });
+    assert!(html.contains(r#"id="print-btn""#));
+    assert!(html.contains("Audit Verdict"));
+}

@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::cache::FileDefCache;
+
 const MAX_CALL_EDGES: usize = 250;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -95,8 +97,19 @@ impl CallGraphBuilder {
         !self.one_hop_names.is_empty()
     }
 
-    /// Pass 1: feed any file content during the initial scan walk to discover 1-hop definitions.
+    /// Pass 1 (with optional incremental `FileDefCache`): discover 1-hop definitions touching tracked symbols.
     pub fn feed_pass1(&mut self, repo: &str, rel_path: &str, content: &str) {
+        self.feed_pass1_cached(repo, rel_path, content, None, None);
+    }
+
+    pub fn feed_pass1_cached(
+        &mut self,
+        repo: &str,
+        rel_path: &str,
+        content: &str,
+        cache: Option<&mut FileDefCache>,
+        stamp: Option<(u64, u32, u64)>,
+    ) {
         if self.tracked_symbols.is_empty() || self.is_full() {
             return;
         }
@@ -104,7 +117,19 @@ impl CallGraphBuilder {
         if !self.sym_lowers.iter().any(|s| lower_content.contains(s.as_str())) {
             return;
         }
-        let defs = extract_defs(&self.def_res, content);
+        let defs = match (cache, stamp) {
+            (Some(c), Some(st)) => {
+                let key = format!("{repo}:{rel_path}");
+                if let Some(hit) = c.get(&key, st) {
+                    hit
+                } else {
+                    let parsed = extract_defs(&self.def_res, content);
+                    c.put(key, st, parsed.clone());
+                    parsed
+                }
+            }
+            _ => extract_defs(&self.def_res, content),
+        };
         if defs.is_empty() {
             return;
         }
@@ -182,8 +207,19 @@ impl Pass2Scanner {
         self.edges.len() >= MAX_CALL_EDGES
     }
 
-    /// Pass 2: stream a single file looking for call sites invoking 1-hop routines.
+    /// Pass 2 (with optional incremental `FileDefCache`): stream a single file looking for 2-hop call sites.
     pub fn feed_file(&mut self, repo: &str, rel_path: &str, content: &str) {
+        self.feed_file_cached(repo, rel_path, content, None, None);
+    }
+
+    pub fn feed_file_cached(
+        &mut self,
+        repo: &str,
+        rel_path: &str,
+        content: &str,
+        cache: Option<&mut FileDefCache>,
+        stamp: Option<(u64, u32, u64)>,
+    ) {
         if self.call_res.is_empty() || self.is_full() {
             return;
         }
@@ -198,7 +234,19 @@ impl Pass2Scanner {
             return;
         }
 
-        let defs = extract_defs(&self.def_res, content);
+        let defs = match (cache, stamp) {
+            (Some(c), Some(st)) => {
+                let key = format!("{repo}:{rel_path}");
+                if let Some(hit) = c.get(&key, st) {
+                    hit
+                } else {
+                    let parsed = extract_defs(&self.def_res, content);
+                    c.put(key, st, parsed.clone());
+                    parsed
+                }
+            }
+            _ => extract_defs(&self.def_res, content),
+        };
         for (idx, line) in content.lines().enumerate() {
             let line_num = idx + 1;
             for (callee_name, re) in &active_callees {

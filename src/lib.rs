@@ -2,6 +2,7 @@ pub mod analyzers;
 pub mod audit;
 pub mod branding;
 pub mod brief;
+pub mod cache;
 pub mod callgraph;
 pub mod ci;
 pub mod cli;

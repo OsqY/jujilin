@@ -421,6 +421,10 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     );
     let _ = writeln!(
         out,
+        r#"<button id="print-btn" class="btn" type="button" title="Print or save as PDF">PDF / Print</button>"#
+    );
+    let _ = writeln!(
+        out,
         r#"<button id="theme-toggle" class="btn" type="button">Dark Mode</button>"#
     );
     let _ = writeln!(out, "</div></div></header>");
@@ -463,6 +467,17 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     let _ = writeln!(
         out,
         r#"<div class="kpi-card"><div class="kpi-label">Verification</div><div class="kpi-value">{ver_passed} / {ver_total}</div><div class="kpi-sub">Passing checks</div></div>"#
+    );
+    let (audit_val, audit_sub) = match ctx.audit {
+        Some(a) => (
+            escape_html(&a.verdict),
+            format!("{} ({})", escape_html(&a.reviewer), escape_html(&a.mode)),
+        ),
+        None => ("PENDING".to_string(), "Not audited yet".to_string()),
+    };
+    let _ = writeln!(
+        out,
+        r#"<div class="kpi-card"><div class="kpi-label">Audit Verdict</div><div class="kpi-value">{audit_val}</div><div class="kpi-sub">{audit_sub}</div></div>"#
     );
     let _ = writeln!(out, "</div>");
 

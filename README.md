@@ -2,36 +2,49 @@
 
 A general-purpose, stack-agnostic **verification and change-control harness** built in Rust for large monoliths, multi-monolith systems, and microservice fleets.
 
-`jujilin` enforces a strict pre-edit investigation workflow, tracks intervening **external repositories**, runs deterministic multi-repo blast-radius + SQL/stored-procedure/contract + 1-hop/2-hop call-graph scans, introspects **live databases** (read-only), generates isolated per-repo subagent briefs, captures golden-master snapshots, hardens AI agent edits (including mutating shell commands), and compiles **self-contained offline HTML verification books** (mdBook-style collapsible left sidebar)—optionally branded with your company logo, favicon, and automatically extracted WCAG-safe colors.
+`jujilin` enforces a strict pre-edit investigation workflow, tracks intervening **external repositories**, runs deterministic multi-repo blast-radius + SQL/stored-procedure/contract + streaming 2-hop call-graph scans, introspects **live databases** (read-only with TTL caching), generates isolated per-repo subagent briefs, supports **unbiased blind audits** of prior agent work, hardens AI agent edits (file tools **and** mutating shell commands), and compiles **self-contained offline mdBook-style HTML verification books**—optionally branded with your company logo, favicon, and automatically extracted WCAG AA-safe colors.
 
 ## Install
 
 ```bash
+# Install directly from GitHub
+cargo install --git https://github.com/OsqY/jujilin
+
+# Or build/install from a local clone
 cargo install --path .
 ```
 
-Or build from source:
+## How It Works
 
-```bash
-cargo build --release
+You set `jujilin` up **once per repo**. After that, your AI agent drives the investigation, scans, briefs, verification, and HTML books automatically while you step in at the review/approval checkpoint.
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant Agent as AI Agent
+    participant Gate as jujilin Hooks
+
+    Note over You,Gate: ONE-TIME SETUP (jujilin setup + jujilin.yaml)
+    You->>Agent: Task prompt (+ any external repos)
+    Agent->>Gate: init + scan + db inspect + brief --all
+    Note over Gate: File edits & mutating shell cmds BLOCKED
+    Agent->>You: Renders 01-pre-edit-review.html (mdBook)
+    You->>Gate: jujilin approve --run <id> --sha <hash>
+    Agent->>Agent: Implements fix + verify + snapshot after
+    Agent->>Gate: Stop hook verifies diff SHA & final HTML
+    Agent->>You: Delivers 02-final-verification.html
 ```
 
 ## Quick Start
 
 ```bash
-# Scaffold config, hooks (file + shell gates), verification skill, and AGENTS.md
-# Use --adapter antigravity (default), claude, or all
-# Use --local-only to hide jujilin files in .git/info/exclude (never touches .gitignore or commits)
-jujilin setup --dir /path/to/your-project --adapter all --local-only
+cd /path/to/your-project
 
-# Sync/inspect .gitignore vs local-only .git/info/exclude rules from jujilin.yaml
-jujilin git sync
-jujilin git status
-
-# Check git, config, branding, external repo paths, DB CLIs, and hook wiring
+# 1. One-time setup (use --local-only to hide jujilin files in .git/info/exclude without touching .gitignore)
+jujilin setup --adapter all --local-only
 jujilin doctor
 
-# Initialize a run (including any ad-hoc external repos that intervene)
+# 2. Initialize a task run (include any intervening external repos)
 jujilin init \
   --task ord-142 \
   --title "Fix omitted fields overwriting defaults" \
@@ -39,26 +52,12 @@ jujilin init \
   --symbol discount_rate \
   --external-repo notifier=../notifier-service
 
-# Deterministic scan: symbols + multi-line SQL/stored procs/triggers/EXEC/MERGE
-# + OpenAPI/proto/GraphQL/routes/events + 1-hop/2-hop call-graph callers
+# 3. Deterministic scan + optional live DB introspection + isolated per-repo briefs
 jujilin scan
-
-# Optional: read-only live database introspection (never stores DSN/credentials!)
 jujilin db inspect --engine postgres --dsn-env JUJILIN_DB_DSN --name prod_ro
-# Supported engines: sqlite | postgres | mysql | mssql | oracle
-
-# Add another intervening external repo or symbol mid-run (invalidates prior approval hash)
-jujilin scope add-repo reporting=../reporting-sync --coupling "db:orders"
-jujilin scope add-symbol OrderPatchDto
-
-# Generate bounded Markdown investigation briefs for isolated per-repo subagents
-# (also generates briefs/database.md when db-objects.json is present)
 jujilin brief --all
 
-# Capture baseline characterization output before changing code
-jujilin snapshot before --name patch-omitted --cmd "./scripts/repro.sh"
-
-# Build & populate dossier.json atomically (safe for agents & subagents)
+# 4. Populate dossier.json atomically (safe for parallel subagents)
 jujilin record problem --description "..." --risk HIGH
 jujilin record step --layer http --component OrderController --location src/orders.rs:42
 jujilin record diagnostic --root-cause "..." --proof "..."
@@ -66,72 +65,162 @@ jujilin record impact --project notifier --risk LOW --analysis "..."
 jujilin record edge-case --id EC-01 --title "..." --scenario "..." --mitigation "..."
 jujilin record fix --strategy "..." --file src/orders.rs
 
-# Validate & render the pre-edit HTML book, then open it in your browser
+# 5. Validate, render & review the pre-edit HTML book
 jujilin validate --stage pre-edit
 jujilin render --stage pre-edit
 jujilin open --stage pre-edit
 
-# After human review, approve using the SHA printed in the HTML
+# 6. Approve (hash-locked to the exact reviewed plan)
 jujilin approve --run ord-142 --sha <sha>
 
-# After editing: run deterministic verification (binds results to git diff SHA)
+# 7. After editing: verify (bound to git diff SHA), snapshot diff & render final book
 jujilin verify --cmd "cargo test" --cmd "notifier::npm test"
 jujilin snapshot after --name patch-omitted --cmd "./scripts/repro.sh"
-
-# Validate & render the final HTML verification book + multi-run archive portal
 jujilin validate --stage final
 jujilin render --stage final
-jujilin portal
-jujilin open --portal
-
-# CI / PR gate (emits Markdown summary comment)
-jujilin ci check --base origin/main --require-approval --require-audit --pr-comment pr-comment.md
-
-# Unbiased handoff & blind adversarial audit of another agent's work
-jujilin audit init --task pr-check --title "Review previous agent diff"
-jujilin audit brief --run ord-142            # strips prior agent rationalizations
-jujilin audit record --verdict PASS --summary "Verified cleanly" --reviewer fresh-agent
-jujilin handoff --blind                      # emit anti-bias transfer brief (or omit --blind for continuation)
+jujilin portal && jujilin open --portal
 ```
 
-## Multi-Run & Diagnostics
-
-```bash
-jujilin runs          # List all runs with stage, risk, approval, and ext repo count
-jujilin use <task-id> # Switch active run
-jujilin status        # Inspect active run details and hashes
-jujilin doctor        # Check git, jujilin.yaml, branding, external repo paths, DB CLIs, hooks
-jujilin schema        # Print the machine-readable dossier.json contract/template
-jujilin portal        # Build branded multi-run archive at .jujilin/index.html
-jujilin open          # Open current HTML book (or --portal) in default browser
-```
-
-## Optional HTML Branding
-
-Branding is completely optional. Without a `branding:` section, books use a clean neutral theme with light/dark mode support. To brand reports automatically:
+## Annotated `jujilin.yaml` Reference
 
 ```yaml
-branding:
+project:
+  name: "orders-platform"
+  description: "Large monolith + surrounding services"
+
+strict_gate: false            # true = deny edits if no active run exists
+enforce_planned_files: false  # true = lock approved edits strictly to files_to_modify
+
+branding:                     # Strictly optional; omit for default neutral palette
   company_name: "Acme Systems"
-  logo: "assets/logo.png"        # PNG, JPEG, WebP, GIF, or SVG
-  favicon: "assets/favicon.ico"  # Optional; defaults to logo if omitted
-  palette_mode: "auto"           # Extracts WCAG AA-safe colors from your logo
-  # colors:                      # Optional manual overrides
+  logo: "assets/logo.png"     # PNG, JPEG, WebP, GIF, or SVG (auto-extracts WCAG AA colors)
+  favicon: "assets/favicon.ico"
+  palette_mode: "auto"        # "auto" or "manual"
+  # colors:
   #   primary: "#0f766e"
   #   accent: "#ea580c"
+
+external_projects:
+  - name: "shared-auth"
+    path: "../shared-auth"
+    role: "Token & session consumer"
+    coupling: ["http:/api/session", "event:user.updated"]
+
+databases:                    # Read-only introspection (never stores DSN/credentials!)
+  - name: "prod_ro"
+    engine: "postgres"        # sqlite | postgres | mysql | mssql | oracle
+    dsn_env: "JUJILIN_DB_DSN" # Preferred over inline `dsn`
+    schemas: ["public"]
+
+modules:
+  orders:
+    paths: ["src/orders/**"]
+    entities: ["orders", "discount_rate"]
+    contracts: ["PATCH /api/v1/orders/:id"]
+    external_projects:
+      - name: "reporting-sync"
+        path: "../reporting-sync"
+        role: "Nightly replica sync"
+        coupling: ["db:orders"]
+
+verification:
+  commands:
+    - "cargo test"
+    - "reporting-sync::pytest" # Run inside external repo with <repo>::<cmd>
+
+git:                          # Managed via `jujilin git sync`
+  mode: "local_only"          # "local_only" | "gitignore" | "tracked"
+  gitignore: []               # Managed block inside .gitignore (untouched if empty)
+  local_only:                 # Managed block inside .git/info/exclude (never committed)
+    - ".jujilin/"
+    - "jujilin.yaml"
+    - ".agents/"
+    - ".claude/"
+    - "AGENTS.md"
+    - "CLAUDE.md"
 ```
 
-You can also pass `--logo path/to/logo.png --favicon path/to/favicon.ico` directly to `jujilin render` or `jujilin portal`.
+## HTML Verification Book (9 Chapters)
+
+Self-contained offline single-file `.html` book with a collapsible left mdBook sidebar (`[` shortcut), **Book View / All Chapters** toggle, **PDF / Print** export, **Dark / Light Mode**, copy buttons on code blocks, persistent sign-off checklist, and optional logo branding:
+
+1. **Overview & Problem** — KPI strip (Risk, External Repos, Edge Cases, Diff Footprint, Verification, Audit Verdict), Blocker/Ready banner, acceptance criteria.
+2. **Workflow & Data Flow** — Offline inline SVG pipeline diagram + detailed step cards + optional Mermaid source.
+3. **Diagnostic & Proof** — Root cause, reproduction proof, evidence excerpts.
+4. **Cross-Project Impact** — Offline System Coupling SVG, filterable external-impact matrix, deterministic blast-radius hits, SQL/stored-procedure/contract findings, 1-hop/2-hop call-graph callers, and live database objects.
+5. **Edge Cases & Invariants** — Filterable cards by status (`needs_human_check`, `mitigated`, `verified`, `out_of_scope`).
+6. **Proposed Fix & Code Diffs** — File search filter, **Unified / Split Side-by-Side** toggle, Expand/Collapse All, real `git diff` pulled straight from Git.
+7. **Verification Evidence** — Command exit codes, durations, `DIFF-VERIFIED` badges, and before/after characterization snapshots.
+8. **Independent Audit** — Unbiased blind/handoff audit verdict, diff-SHA freshness check, anti-bias guards, findings table, missed repos/edge cases.
+9. **Human Sign-Off** — Checklist persisted in `localStorage`, live `--note` input, and one-click copyable `jujilin approve` command.
+
+## Caching Architecture
+
+`jujilin` uses two layers of caching to stay fast and token-efficient on huge codebases:
+
+1. **Local Incremental Cache (`.jujilin/cache/`):**
+   - `file-defs.json`: caches parsed function/stored-procedure definitions keyed by `(mtime_secs, mtime_nanos, size)` so repeated scans skip unchanged files.
+   - `db-<name>.json`: caches live DB introspection objects (never DSNs/credentials) with `--ttl <seconds>` (default `3600`; override with `--refresh`).
+   - Manage with `jujilin cache status` and `jujilin cache clear`.
+2. **Deterministic Output (LLM Prompt-Cache Friendly):**
+   - Scan matches, SQL findings, contract findings, call-graph edges, and DB objects are sorted deterministically so generated briefs stay byte-for-byte stable—maximizing prompt-cache prefix hits across agent turns.
+
+## Unbiased Handoff & Blind Audit
+
+Verify a previous agent's work without confirmation bias:
+
+```bash
+# Start a fresh audit directly from an existing uncommitted/modified working tree
+jujilin audit init --task pr-check --title "Review previous agent diff"
+
+# Or strip bias from an existing run (withholds diagnostic, fix, impacts & edge cases)
+jujilin audit brief --run ord-142     # alias: jujilin handoff --blind
+
+# Record the fresh reviewer's verdict (bound to current diff SHA)
+jujilin audit record --verdict PASS|CONCERNS|REJECT --reviewer fresh-agent \
+  --summary "Independent judgment" \
+  --finding "HIGH|edge-case|path:line|What is wrong|How to fix"
+
+# Normal continuation handoff between agents
+jujilin handoff
+```
+
+## Command Reference
+
+| Command | Purpose |
+| :--- | :--- |
+| `jujilin setup [--adapter antigravity\|claude\|all] [--local-only] [--force]` | Scaffold config, hooks, skill, and `AGENTS.md`/`CLAUDE.md` |
+| `jujilin git sync \| status` | Apply or inspect `.gitignore` and local-only `.git/info/exclude` rules |
+| `jujilin doctor` | Verify git, config, branding, external repo paths, DB CLIs, hooks, git policy |
+| `jujilin init --task <id> --title "..." [--module ...] [--symbol ...] [--external-repo ...]` | Create a run and starter dossier |
+| `jujilin scope add-repo \| add-symbol` | Expand run scope dynamically (invalidates prior approval hash) |
+| `jujilin scan [--symbol ...] [--regex]` | Streaming two-pass multi-repo symbol, SQL/proc, contract & call-graph scan |
+| `jujilin db inspect [--engine ...] [--dsn-env ...] [--ttl <s\|0>] [--refresh]` | Read-only live DB introspection (SQLite/Postgres/MySQL/MSSQL/Oracle) |
+| `jujilin brief --all \| --repo <name>` | Generate bounded per-repo (and database) Markdown briefs |
+| `jujilin snapshot before \| after \| diff --name <id> --cmd "<cmd>"` | Golden-master characterization snapshots (canonical JSON diff) |
+| `jujilin record problem \| step \| diagnostic \| impact \| edge-case \| fix` | Atomically update `dossier.json` sections |
+| `jujilin validate --stage pre-edit \| final` | Strict completeness check |
+| `jujilin render --stage pre-edit \| final [--logo ...] [--favicon ...]` | Compile offline HTML verification book |
+| `jujilin open [--run <id>] [--stage ...] [--portal]` | Open HTML book or archive portal in default browser |
+| `jujilin approve [--run <id>] [--sha <hash>] [--by ...] [--note ...]` | Record hash-locked human approval |
+| `jujilin verify [--cmd ...]` | Run tests (supports `<repo>::<cmd>`) and bind results to diff SHA |
+| `jujilin audit init \| brief \| record` | Unbiased blind adversarial audit workflow |
+| `jujilin handoff [--blind]` | Continuation handoff pack or blind audit brief |
+| `jujilin portal [--out ...]` | Compile branded multi-run archive at `.jujilin/index.html` |
+| `jujilin ci check [--base <ref>] [--require-approval] [--require-audit] [--pr-comment <path>]` | CI/PR enforcement gate + Markdown summary |
+| `jujilin cache status \| clear` | Inspect or clear `.jujilin/cache/` |
+| `jujilin runs` / `use <id>` / `status` / `schema` | Multi-run management & JSON schema printout |
+| `jujilin gate pre-edit \| post-edit` | Lifecycle hook protocol handlers (always exit `0`) |
 
 ## Lifecycle Hook Gates
 
 - **Antigravity (`.agents/hooks.json`):** `PreToolUse` (`edit_file|write_file|run_command`) → `jujilin gate pre-edit`; `Stop` → `jujilin gate post-edit`.
-- **Claude Code (`--adapter claude` or `--adapter all`, `.claude/settings.json`):** `PreToolUse` (`Edit|Write|Bash`) → `jujilin gate pre-edit`; `Stop` → `jujilin gate post-edit`.
+- **Claude Code (`.claude/settings.json`):** `PreToolUse` (`Edit|Write|Bash`) → `jujilin gate pre-edit`; `Stop` → `jujilin gate post-edit`.
 - Always allows edits inside `.jujilin/`, pure `jujilin ...` commands, and read-only shell commands (`git status`, `rg`, `2>&1`, `>/dev/null`).
 - Blocks source edits **and mutating shell commands** (`sed -i`, `>`, `>>`, `tee`, `rm`, `mv`, `cp`, `patch`, `git checkout/reset/apply`) until pre-edit validation passes, `01-pre-edit-review.html` is rendered for the current hash, and `approval.json` matches.
-- Optional `enforce_planned_files: true` in `jujilin.yaml` locks approved edits strictly to `dossier.proposed_fix.files_to_modify` (preventing scope creep).
+- Optional `enforce_planned_files: true` locks approved edits strictly to `dossier.proposed_fix.files_to_modify`.
 - On `Stop`, prompts continuation if tracked changes exist without a passing, diff-matched `verification.json` (when `jujilin verify` was used) and a current `02-final-verification.html`.
 
 ## License
 
-MIT (or update to your preferred license before external distribution).
+MIT
