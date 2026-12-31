@@ -274,6 +274,41 @@ pub fn run_doctor(root: &Path) -> Vec<DoctorCheck> {
         });
     }
 
+    // 5c. Optional git policy (local_only / gitignore)
+    if let Some(cfg) = config.as_ref() {
+        let (gi, lo) = crate::git_policy::effective_patterns(&cfg.git);
+        if !gi.is_empty() || !lo.is_empty() {
+            let tracked = crate::git_policy::find_tracked_matches(root, &lo);
+            let exclude_ok = lo.is_empty() || crate::git_policy::has_exclude_block(root);
+            if !tracked.is_empty() {
+                checks.push(DoctorCheck {
+                    name: "git_policy".to_string(),
+                    status: CheckStatus::Warn,
+                    detail: format!(
+                        "local_only path(s) already tracked by git: {}",
+                        tracked.join(", ")
+                    ),
+                });
+            } else if !exclude_ok {
+                checks.push(DoctorCheck {
+                    name: "git_policy".to_string(),
+                    status: CheckStatus::Warn,
+                    detail: "git.local_only configured; run `jujilin git sync` to update .git/info/exclude.".to_string(),
+                });
+            } else {
+                checks.push(DoctorCheck {
+                    name: "git_policy".to_string(),
+                    status: CheckStatus::Ok,
+                    detail: format!(
+                        "synced (gitignore: {}, local_only: {})",
+                        gi.len(),
+                        lo.len()
+                    ),
+                });
+            }
+        }
+    }
+
     // 6. Active run
     match active_run {
         Some(run_id) => {

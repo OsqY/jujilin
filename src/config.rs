@@ -39,6 +39,23 @@ pub struct JujilinConfig {
     /// Optional default verification commands for documentation/tooling.
     #[serde(default)]
     pub verification: VerificationConfig,
+
+    /// Optional git tracking policy (`.gitignore` vs local-only `.git/info/exclude`).
+    #[serde(default)]
+    pub git: GitPolicyConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GitPolicyConfig {
+    /// "local_only" | "gitignore" | "tracked" (empty leaves git files untouched unless lists are set).
+    #[serde(default)]
+    pub mode: String,
+    /// Patterns managed inside `<root>/.gitignore`.
+    #[serde(default)]
+    pub gitignore: Vec<String>,
+    /// Patterns managed strictly inside `.git/info/exclude` (never touches `.gitignore`, never committed).
+    #[serde(default)]
+    pub local_only: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

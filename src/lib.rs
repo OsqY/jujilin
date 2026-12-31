@@ -1,4 +1,5 @@
 pub mod analyzers;
+pub mod audit;
 pub mod branding;
 pub mod brief;
 pub mod callgraph;
@@ -9,6 +10,7 @@ pub mod db;
 pub mod diff;
 pub mod doctor;
 pub mod gate;
+pub mod git_policy;
 pub mod portal;
 pub mod renderer;
 pub mod scanner;

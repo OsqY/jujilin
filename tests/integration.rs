@@ -204,6 +204,7 @@ fn multi_repo_scan_and_validation_and_html_render() {
         dossier: &dossier,
         blast: Some(&blast),
         live_db: None,
+        audit: None,
         diffs: &diff_bundle,
         snapshots: &[],
         branding: &branding,
@@ -356,7 +357,7 @@ fn hook_gate_enforces_pre_edit_and_post_edit_lifecycle() {
 #[test]
 fn setup_scaffolds_expected_files_without_clobbering() {
     let dir = tempdir().unwrap();
-    let first = run_setup(dir.path(), AdapterKind::Antigravity, false).unwrap();
+    let first = run_setup(dir.path(), AdapterKind::Antigravity, false, false).unwrap();
     assert_eq!(first.created.len(), 4);
     assert!(dir.path().join("jujilin.yaml").exists());
     assert!(dir.path().join(".agents/hooks.json").exists());
@@ -364,13 +365,13 @@ fn setup_scaffolds_expected_files_without_clobbering() {
     assert!(dir.path().join("AGENTS.md").exists());
 
     // Second run skips existing files.
-    let second = run_setup(dir.path(), AdapterKind::Antigravity, false).unwrap();
+    let second = run_setup(dir.path(), AdapterKind::Antigravity, false, false).unwrap();
     assert!(second.created.is_empty());
     assert_eq!(second.skipped.len(), 4);
     let _loaded: serde_json::Value = read_json(&dir.path().join(".agents/hooks.json")).unwrap();
 
     // Claude adapter scaffolds .claude/settings.json and CLAUDE.md.
-    let claude = run_setup(dir.path(), AdapterKind::Claude, false).unwrap();
+    let claude = run_setup(dir.path(), AdapterKind::Claude, false, false).unwrap();
     assert_eq!(claude.created.len(), 2);
     assert!(dir.path().join(".claude/settings.json").exists());
     assert!(dir.path().join("CLAUDE.md").exists());
@@ -592,7 +593,7 @@ fn doctor_reports_missing_external_repo_and_passes_after_setup() {
     let ws = tempdir().unwrap();
     let root = ws.path();
     Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
-    run_setup(root, AdapterKind::Antigravity, false).unwrap();
+    run_setup(root, AdapterKind::Antigravity, false, false).unwrap();
 
     let ok_checks = run_doctor(root);
     assert!(
@@ -736,6 +737,7 @@ CREATE TRIGGER trg_orders_touch AFTER UPDATE ON orders BEGIN SELECT 1; END;
         dossier: &dossier,
         blast: Some(&blast),
         live_db: live_db.as_ref(),
+        audit: None,
         diffs: &jujilin::diff::DiffBundle::default(),
         snapshots: &[],
         branding: &branding,
@@ -838,8 +840,110 @@ fn v02_scope_lock_record_cli_ci_check_and_book_upgrades() {
 
     // CI check passes and emits PR Markdown summary.
     let cfg = JujilinConfig::load_optional(root).unwrap();
-    let ci_rep = run_ci_check(root, &cfg, Some("r1"), None, true);
+    let ci_rep = run_ci_check(root, &cfg, Some("r1"), None, true, false);
     assert!(ci_rep.passed, "CI errors: {:?}", ci_rep.errors);
     assert!(ci_rep.touched_modules.contains(&"core".to_string()));
     assert!(ci_rep.to_markdown().contains("**PASSED**"));
+}
+
+#[test]
+fn v03_git_policy_local_only_hides_without_touching_gitignore() {
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.name", "T"]).current_dir(root).status().unwrap();
+    fs::write(root.join("app.rs"), "fn main() {}\n").unwrap();
+    Command::new("git").args(["add", "app.rs"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(root).status().unwrap();
+
+    run_setup(root, AdapterKind::All, true, false).unwrap();
+
+    // `.gitignore` MUST NOT be created in local_only mode.
+    assert!(!root.join(".gitignore").exists());
+    // `.git/info/exclude` MUST contain jujilin managed entries.
+    let exclude = fs::read_to_string(root.join(".git/info/exclude")).unwrap();
+    assert!(exclude.contains("# >>> jujilin managed >>>"));
+    assert!(exclude.contains(".jujilin/"));
+    assert!(exclude.contains("jujilin.yaml"));
+    // Working tree MUST appear completely clean to git!
+    let status = Command::new("git")
+        .args(["-C", &root.to_string_lossy(), "status", "--porcelain"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&status.stdout).trim().is_empty(),
+        "expected clean git status, got: {}",
+        String::from_utf8_lossy(&status.stdout)
+    );
+}
+
+#[test]
+fn v03_blind_audit_isolates_bias_and_gates_ci() {
+    use jujilin::ci::run_ci_check;
+    use jujilin::config::JujilinConfig;
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.name", "T"]).current_dir(root).status().unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/app.rs"), "pub fn calc() -> i32 { 1 }\n").unwrap();
+    Command::new("git").args(["add", "."]).current_dir(root).status().unwrap();
+    Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(root).status().unwrap();
+
+    // Previous agent edits src/app.rs and leaves a biased rationalization in dossier.json.
+    fs::write(root.join("src/app.rs"), "pub fn calc() -> i32 { 2 }\n").unwrap();
+    let bin = env!("CARGO_BIN_EXE_jujilin");
+
+    assert!(Command::new(bin).args(["init", "--task", "aud-1", "--title", "Audit test", "--symbol", "calc", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["record", "problem", "--description", "Ensure calc returns 2", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["record", "step", "--layer", "domain", "--component", "calc", "--location", "src/app.rs:1", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["record", "diagnostic", "--root-cause", "BIASED_CLAIM_MARKER_123", "--proof", "BIASED_PROOF_MARKER_456", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["record", "edge-case", "--id", "EC-01", "--title", "Overflow", "--scenario", "Max int", "--mitigation", "BIASED_MITIGATION_789", "--status", "verified", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["record", "fix", "--strategy", "BIASED_FIX_000", "--stage", "final", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["verify", "--cmd", "echo ok", "--dir"]).arg(root).status().unwrap().success());
+
+    // Generate blind audit brief: MUST contain real diff & requirement, MUST NOT leak prior agent's rationalizations!
+    assert!(Command::new(bin).args(["audit", "brief", "--dir"]).arg(root).status().unwrap().success());
+    let brief = fs::read_to_string(root.join(".jujilin/runs/aud-1/briefs/blind-audit.md")).unwrap();
+    assert!(brief.contains("Anti-Bias Isolation Protocol"));
+    assert!(brief.contains("Ensure calc returns 2"));
+    assert!(brief.contains("pub fn calc() -> i32 { 2 }"));
+    assert!(!brief.contains("BIASED_CLAIM_MARKER_123"));
+    assert!(!brief.contains("BIASED_PROOF_MARKER_456"));
+    assert!(!brief.contains("BIASED_MITIGATION_789"));
+    assert!(!brief.contains("BIASED_FIX_000"));
+
+    // Record independent PASS verdict and render final HTML book with Chapter 8 Independent Audit.
+    assert!(
+        Command::new(bin)
+            .args([
+                "audit", "record",
+                "--verdict", "PASS",
+                "--reviewer", "fresh-auditor",
+                "--summary", "Verified independently",
+                "--finding", "LOW|style|src/app.rs:1|Consider doc comment|Add rustdoc",
+                "--dir",
+            ])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(Command::new(bin).args(["render", "--stage", "final", "--dir"]).arg(root).status().unwrap().success());
+    let html = fs::read_to_string(root.join(".jujilin/runs/aud-1/02-final-verification.html")).unwrap();
+    assert!(html.contains(r#"data-chapter="audit""#));
+    assert!(html.contains("fresh-auditor"));
+    assert!(html.contains("Anti-Bias Guards Applied"));
+
+    let cfg = JujilinConfig::load_optional(root).unwrap();
+    assert!(run_ci_check(root, &cfg, Some("aud-1"), None, false, true).passed);
+
+    // Mutate src/app.rs after audit -> CI --require-audit MUST fail due to stale diff SHA!
+    fs::write(root.join("src/app.rs"), "pub fn calc() -> i32 { 3 }\n").unwrap();
+    let stale_ci = run_ci_check(root, &cfg, Some("aud-1"), None, false, true);
+    assert!(!stale_ci.passed);
+    assert!(stale_ci.errors.iter().any(|e| e.contains("stale")));
 }

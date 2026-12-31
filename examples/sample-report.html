@@ -1084,10 +1084,16 @@ footer.footer {
 <li class="sub-item"><a class="sub-link" href="#snapshots" data-nav-chapter="verification">Characterization Snapshots <span class="sub-meta">1</span></a></li>
 </ol>
 </li>
+<li class="toc-item" data-toc-chapter="audit">
+<div class="toc-row">
+<span class="toc-toggle-spacer" aria-hidden="true"></span>
+<a class="toc-link" href="#audit" data-nav-chapter="audit"><span class="toc-num">8.</span><span class="toc-label">Independent Audit</span>
+</a></div>
+</li>
 <li class="toc-item" data-toc-chapter="signoff">
 <div class="toc-row">
 <span class="toc-toggle-spacer" aria-hidden="true"></span>
-<a class="toc-link" href="#signoff" data-nav-chapter="signoff"><span class="toc-num">8.</span><span class="toc-label">Human Sign-Off</span>
+<a class="toc-link" href="#signoff" data-nav-chapter="signoff"><span class="toc-num">9.</span><span class="toc-label">Human Sign-Off</span>
 </a></div>
 </li>
 </ol></nav>
@@ -1293,7 +1299,21 @@ END; $$;</pre>
 <tr><td><strong>PATCH sending discount_rate: 0.0</strong></td><td>0.15 -&gt; 0.00</td><td>0.15 -&gt; 0.00</td><td><span class="badge badge-ok">PASS</span></td></tr>
 </tbody></table></div>
 </section>
-<section id="signoff" class="chapter card" data-chapter="signoff" data-chapter-title="8. Human Sign-Off"><h2><span><span class="section-num">8</span>Human Sign-Off</span></h2>
+<section id="audit" class="chapter card" data-chapter="audit" data-chapter-title="8. Independent Audit"><h2><span><span class="section-num">8</span>Independent Unbiased Audit</span>
+<span style="display:flex;gap:6px;flex-wrap:wrap;"><span class="badge badge-soft">blind</span><span class="badge badge-info">DIFF-MATCHED</span><span class="badge badge-ok">PASS</span></span></h2>
+<p><strong>Reviewer:</strong> fresh-auditor-agent · <span class="muted mono">2026-12-30T21:02:30Z</span></p><p>Diff cleanly isolates omitted fields vs explicit 0.0; verified no downstream contract break.</p>
+<h3>Anti-Bias Guards Applied</h3><ul>
+<li>Withheld prior agent diagnostic &amp; root-cause claims</li>
+<li>Withheld prior agent proposed_fix rationale</li>
+<li>Withheld prior agent external_impacts conclusions</li>
+<li>Withheld prior agent edge_cases self-assessment</li>
+<li>Provided only ground-truth requirement, real git diff, deterministic scan, DB DDL, and test logs</li>
+</ul>
+<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>Severity</th><th>Category</th><th>Location</th><th>Finding</th><th>Recommendation</th></tr></thead><tbody>
+<tr><td><span class="badge badge-ok">LOW</span></td><td>validation</td><td class="mono" style="font-size:0.8rem;">src/orders/dto.rs:14</td><td>Explicit null returns 422 instead of being ignored.</td><td>Document in OpenAPI spec (no code change required).</td></tr>
+</tbody></table></div>
+</section>
+<section id="signoff" class="chapter card" data-chapter="signoff" data-chapter-title="9. Human Sign-Off"><h2><span><span class="section-num">9</span>Human Sign-Off</span></h2>
 <div id="review-checklist" class="checklist" data-run-key="ord-142-432fa5c435e9">
   <label><input type="checkbox"> <span>Workflow map accurately reflects entry point, inputs, defaults, transforms, and side effects.</span></label>
   <label><input type="checkbox"> <span>Root cause diagnostic is backed by concrete reproduction proof.</span></label>

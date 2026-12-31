@@ -49,6 +49,10 @@ pub enum Commands {
         #[arg(long, value_enum, default_value_t = AdapterKind::Antigravity)]
         adapter: AdapterKind,
 
+        /// Keep jujilin files purely local via .git/info/exclude (never touches .gitignore or commits)
+        #[arg(long)]
+        local_only: bool,
+
         /// Overwrite existing files (including AGENTS.md)
         #[arg(long)]
         force: bool,
@@ -317,10 +321,102 @@ pub enum Commands {
         action: CiAction,
     },
 
+    /// Manage .gitignore and local-only .git/info/exclude rules from jujilin.yaml
+    Git {
+        #[command(subcommand)]
+        action: GitAction,
+    },
+
+    /// Unbiased handoff and blind adversarial audit of another agent's work
+    Audit {
+        #[command(subcommand)]
+        action: AuditAction,
+    },
+
+    /// Export a continuation handoff pack or blind anti-bias audit brief
+    Handoff {
+        /// Run ID (defaults to active run)
+        #[arg(long)]
+        run: Option<String>,
+        /// Strip prior agent claims and emit a blind audit brief instead
+        #[arg(long)]
+        blind: bool,
+        /// Output file path (prints to stdout if omitted)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+
     /// Lifecycle hook gate handlers (stdin/stdout JSON protocol; always exits 0)
     Gate {
         #[command(subcommand)]
         hook: GateCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GitAction {
+    /// Sync .gitignore and/or .git/info/exclude managed blocks from jujilin.yaml
+    Sync {
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Show effective git policy and warn if any local_only files are already tracked
+    Status {
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuditAction {
+    /// Initialize a blind audit run directly from an existing working-tree/branch diff
+    Init {
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long = "symbol")]
+        symbols: Vec<String>,
+        #[arg(long = "external-repo")]
+        external_repos: Vec<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Generate an anti-bias blind audit brief containing only ground truth
+    Brief {
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Record an independent audit verdict bound to the current git diff SHA
+    Record {
+        /// PASS | CONCERNS | REJECT
+        #[arg(long)]
+        verdict: String,
+        #[arg(long)]
+        summary: String,
+        #[arg(long, default_value = "independent-reviewer")]
+        reviewer: String,
+        /// blind | handoff
+        #[arg(long, default_value = "blind")]
+        mode: String,
+        /// Finding spec: "SEV|CAT|LOCATION|DESCRIPTION[|RECOMMENDATION]"
+        #[arg(long = "finding")]
+        findings: Vec<String>,
+        #[arg(long = "missed-repo")]
+        missed_repos: Vec<String>,
+        #[arg(long = "missed-edge")]
+        missed_edges: Vec<String>,
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
 }
 
@@ -455,6 +551,9 @@ pub enum CiAction {
         /// Fail if approval.json is missing or stale
         #[arg(long)]
         require_approval: bool,
+        /// Fail if audit.json is missing, stale, or verdict != PASS
+        #[arg(long)]
+        require_audit: bool,
         /// Optional path to write Markdown PR summary comment
         #[arg(long)]
         pr_comment: Option<PathBuf>,

@@ -3,6 +3,7 @@ use std::path::Path;
 
 use image::{ImageBuffer, Rgba};
 use jujilin::analyzers::{ContractFinding, SqlFinding};
+use jujilin::audit::{AuditFinding, AuditReport, default_bias_guards};
 use jujilin::branding::resolve_branding;
 use jujilin::callgraph::CallEdge;
 use jujilin::cli::Stage;
@@ -346,11 +347,31 @@ diff --git a/src/orders/service.rs b/src/orders/service.rs
         note: "Looks solid".to_string(),
     };
 
+    let audit_rep = AuditReport {
+        audited_at: "2026-12-30T21:02:30Z".to_string(),
+        reviewer: "fresh-auditor-agent".to_string(),
+        mode: "blind".to_string(),
+        verdict: "PASS".to_string(),
+        summary: "Diff cleanly isolates omitted fields vs explicit 0.0; verified no downstream contract break.".to_string(),
+        audited_diff_sha: "samplediffsha".to_string(),
+        bias_guards: default_bias_guards(),
+        findings: vec![AuditFinding {
+            severity: "LOW".to_string(),
+            category: "validation".to_string(),
+            location: "src/orders/dto.rs:14".to_string(),
+            description: "Explicit null returns 422 instead of being ignored.".to_string(),
+            recommendation: "Document in OpenAPI spec (no code change required).".to_string(),
+        }],
+        missed_external_repos: vec![],
+        missed_edge_cases: vec![],
+    };
+
     let html = render_html(&RenderContext {
         scope: &scope,
         dossier: &dossier,
         blast: Some(&blast),
         live_db: Some(&live_db),
+        audit: Some(&audit_rep),
         diffs: &diff_bundle,
         snapshots: &snapshots,
         branding: &branding,

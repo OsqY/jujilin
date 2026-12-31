@@ -21,7 +21,12 @@ cargo build --release
 ```bash
 # Scaffold config, hooks (file + shell gates), verification skill, and AGENTS.md
 # Use --adapter antigravity (default), claude, or all
-jujilin setup --dir /path/to/your-project --adapter all
+# Use --local-only to hide jujilin files in .git/info/exclude (never touches .gitignore or commits)
+jujilin setup --dir /path/to/your-project --adapter all --local-only
+
+# Sync/inspect .gitignore vs local-only .git/info/exclude rules from jujilin.yaml
+jujilin git sync
+jujilin git status
 
 # Check git, config, branding, external repo paths, DB CLIs, and hook wiring
 jujilin doctor
@@ -80,7 +85,13 @@ jujilin portal
 jujilin open --portal
 
 # CI / PR gate (emits Markdown summary comment)
-jujilin ci check --base origin/main --require-approval --pr-comment pr-comment.md
+jujilin ci check --base origin/main --require-approval --require-audit --pr-comment pr-comment.md
+
+# Unbiased handoff & blind adversarial audit of another agent's work
+jujilin audit init --task pr-check --title "Review previous agent diff"
+jujilin audit brief --run ord-142            # strips prior agent rationalizations
+jujilin audit record --verdict PASS --summary "Verified cleanly" --reviewer fresh-agent
+jujilin handoff --blind                      # emit anti-bias transfer brief (or omit --blind for continuation)
 ```
 
 ## Multi-Run & Diagnostics

@@ -4,8 +4,10 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+use crate::audit::AuditReport;
 use crate::cli::Stage;
 use crate::config::JujilinConfig;
+use crate::diff;
 use crate::schema;
 use crate::state::{self, Approval, Dossier, RenderMeta, Scope, compute_run_hash};
 use crate::verify::VerificationRecord;
@@ -156,6 +158,7 @@ pub fn run_ci_check(
     explicit_run: Option<&str>,
     base_ref: Option<&str>,
     require_approval: bool,
+    require_audit: bool,
 ) -> CiReport {
     let changed_files = collect_changed_files(root, base_ref);
     let mut touched_modules = Vec::new();
@@ -260,6 +263,33 @@ pub fn run_ci_check(
             report
                 .errors
                 .push("Approval is missing or stale for the current dossier hash.".to_string());
+        }
+    }
+
+    if require_audit {
+        let diff_sha = diff::collect_diffs(&scope)
+            .map(|d| d.diff_sha256)
+            .unwrap_or_default();
+        let audit = state::read_optional_json::<AuditReport>(&rdir.join("audit.json"))
+            .ok()
+            .flatten();
+        match audit {
+            None => report
+                .errors
+                .push("Independent audit (audit.json) is missing. Run `jujilin audit brief` and `jujilin audit record`.".to_string()),
+            Some(a) => {
+                if !a.verdict.eq_ignore_ascii_case("PASS") {
+                    report.errors.push(format!(
+                        "Independent audit verdict is '{}' (must be PASS).",
+                        a.verdict
+                    ));
+                }
+                if a.audited_diff_sha != diff_sha {
+                    report.errors.push(
+                        "Independent audit is stale (code diff changed after audit.json was recorded).".to_string(),
+                    );
+                }
+            }
         }
     }
 

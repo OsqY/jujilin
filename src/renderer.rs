@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use crate::audit::AuditReport;
 use crate::branding::ResolvedBranding;
 use crate::cli::Stage;
 use crate::db::LiveDbReport;
@@ -16,6 +17,7 @@ pub struct RenderContext<'a> {
     pub dossier: &'a Dossier,
     pub blast: Option<&'a BlastRadiusReport>,
     pub live_db: Option<&'a LiveDbReport>,
+    pub audit: Option<&'a AuditReport>,
     pub diffs: &'a DiffBundle,
     pub snapshots: &'a [SnapshotDiff],
     pub branding: &'a ResolvedBranding,
@@ -366,7 +368,8 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         false,
     );
     render_toc_item(&mut out, 7, "verification", "Verification Evidence", &ver_subs, false);
-    render_toc_item(&mut out, 8, "signoff", "Human Sign-Off", &[], false);
+    render_toc_item(&mut out, 8, "audit", "Independent Audit", &[], false);
+    render_toc_item(&mut out, 9, "signoff", "Human Sign-Off", &[], false);
     let _ = writeln!(out, "</ol></nav>");
 
     let _ = writeln!(
@@ -987,15 +990,100 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     }
     let _ = writeln!(out, "</section>");
 
-    // Chapter 8: Human Sign-Off
+    // Chapter 8: Independent Audit (Unbiased / Blind Review)
+    let _ = writeln!(
+        out,
+        r#"<section id="audit" class="chapter card" data-chapter="audit" data-chapter-title="8. Independent Audit"><h2><span><span class="section-num">8</span>Independent Unbiased Audit</span>"#
+    );
+    match ctx.audit {
+        Some(a) => {
+            let v_cls = match a.verdict.to_ascii_uppercase().as_str() {
+                "PASS" => "badge-ok",
+                "CONCERNS" => "badge-warn",
+                _ => "badge-bad",
+            };
+            let fresh_badge = if a.audited_diff_sha == ctx.diffs.diff_sha256 {
+                r#"<span class="badge badge-info">DIFF-MATCHED</span>"#
+            } else {
+                r#"<span class="badge badge-bad">STALE</span>"#
+            };
+            let _ = writeln!(
+                out,
+                r#"<span style="display:flex;gap:6px;flex-wrap:wrap;"><span class="badge badge-soft">{}</span>{fresh_badge}<span class="badge {v_cls}">{}</span></span></h2>"#,
+                escape_html(&a.mode),
+                escape_html(&a.verdict)
+            );
+            let _ = writeln!(
+                out,
+                "<p><strong>Reviewer:</strong> {} · <span class=\"muted mono\">{}</span></p><p>{}</p>",
+                escape_html(&a.reviewer),
+                escape_html(&a.audited_at),
+                escape_html(&a.summary)
+            );
+            if !a.bias_guards.is_empty() {
+                let _ = writeln!(out, "<h3>Anti-Bias Guards Applied</h3><ul>");
+                for g in &a.bias_guards {
+                    let _ = writeln!(out, "<li>{}</li>", escape_html(g));
+                }
+                let _ = writeln!(out, "</ul>");
+            }
+            if !a.findings.is_empty() {
+                let _ = writeln!(
+                    out,
+                    r#"<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>Severity</th><th>Category</th><th>Location</th><th>Finding</th><th>Recommendation</th></tr></thead><tbody>"#
+                );
+                for f in &a.findings {
+                    let _ = writeln!(
+                        out,
+                        r#"<tr><td><span class="badge {}">{}</span></td><td>{}</td><td class="mono" style="font-size:0.8rem;">{}</td><td>{}</td><td>{}</td></tr>"#,
+                        risk_badge_class(&f.severity),
+                        escape_html(&f.severity),
+                        escape_html(&f.category),
+                        escape_html(&f.location),
+                        escape_html(&f.description),
+                        escape_html(&f.recommendation)
+                    );
+                }
+                let _ = writeln!(out, "</tbody></table></div>");
+            }
+            if !a.missed_external_repos.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "<p style=\"margin-top:12px;\"><strong>Missed External Repos:</strong> {}</p>",
+                    escape_html(&a.missed_external_repos.join(", "))
+                );
+            }
+            if !a.missed_edge_cases.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "<p><strong>Missed Edge Cases:</strong> {}</p>",
+                    escape_html(&a.missed_edge_cases.join("; "))
+                );
+            }
+        }
+        None => {
+            let _ = writeln!(out, r#"<span class="badge badge-soft">NOT AUDITED</span></h2>"#);
+            let _ = writeln!(
+                out,
+                r#"<p class="muted">No independent audit recorded yet. Run <code>jujilin audit brief --run {}</code> to generate an anti-bias blind brief for a fresh reviewing agent, then record its verdict with <code>jujilin audit record</code>.</p>"#,
+                escape_html(&ctx.scope.task_id)
+            );
+        }
+    }
+    let _ = writeln!(out, "</section>");
+
+    // Chapter 9: Human Sign-Off
     let approve_cmd = format!(
         "jujilin approve --run {} --sha {}",
         ctx.scope.task_id, short_sha
     );
     let _ = writeln!(
         out,
-        r#"<section id="signoff" class="chapter card" data-chapter="signoff" data-chapter-title="8. Human Sign-Off"><h2><span><span class="section-num">8</span>Human Sign-Off</span></h2>
-<div id="review-checklist" class="checklist" data-run-key="{}-{short_sha}">
+        r#"<section id="signoff" class="chapter card" data-chapter="signoff" data-chapter-title="9. Human Sign-Off"><h2><span><span class="section-num">9</span>Human Sign-Off</span></h2>"#,
+    );
+    let _ = writeln!(
+        out,
+        r#"<div id="review-checklist" class="checklist" data-run-key="{}-{short_sha}">
   <label><input type="checkbox"> <span>Workflow map accurately reflects entry point, inputs, defaults, transforms, and side effects.</span></label>
   <label><input type="checkbox"> <span>Root cause diagnostic is backed by concrete reproduction proof.</span></label>
   <label><input type="checkbox"> <span>Every registered external project and blast-radius hit has been accounted for.</span></label>

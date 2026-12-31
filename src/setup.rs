@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::cli::AdapterKind;
+use crate::config::GitPolicyConfig;
+use crate::git_policy;
 
 #[derive(Debug, Default)]
 pub struct SetupReport {
@@ -64,7 +66,27 @@ verification:
   # Supports optional "<repo-name>::<command>" syntax for external repos:
   # - "cargo test"
   # - "tax-adapter::npm test"
+
+# Optional git tracking policy (run `jujilin git sync` to apply):
+# mode: "local_only" keeps files hidden in .git/info/exclude (never touches .gitignore, never committed)
+# mode: "gitignore" manages a block inside .gitignore
+git:
+  mode: ""
+  gitignore: []
+  local_only: []
 "##;
+
+const LOCAL_ONLY_GIT_BLOCK: &str = r#"git:
+  mode: "local_only"
+  gitignore: []
+  local_only:
+    - ".jujilin/"
+    - "jujilin.yaml"
+    - ".agents/"
+    - ".claude/"
+    - "AGENTS.md"
+    - "CLAUDE.md"
+"#;
 
 const STARTER_HOOKS_JSON: &str = r#"{
   "jujilin-gate": {
@@ -201,10 +223,23 @@ fn write_file_if_allowed(path: &Path, content: &str, force: bool, report: &mut S
     Ok(())
 }
 
-pub fn run_setup(root: &Path, adapter: AdapterKind, force: bool) -> Result<SetupReport> {
+pub fn run_setup(
+    root: &Path,
+    adapter: AdapterKind,
+    local_only: bool,
+    force: bool,
+) -> Result<SetupReport> {
     let mut report = SetupReport::default();
     fs::create_dir_all(root)?;
-    write_file_if_allowed(&root.join("jujilin.yaml"), STARTER_CONFIG, force, &mut report)?;
+    let cfg_text = if local_only {
+        STARTER_CONFIG.replace(
+            "git:\n  mode: \"\"\n  gitignore: []\n  local_only: []\n",
+            LOCAL_ONLY_GIT_BLOCK,
+        )
+    } else {
+        STARTER_CONFIG.to_string()
+    };
+    write_file_if_allowed(&root.join("jujilin.yaml"), &cfg_text, force, &mut report)?;
 
     if matches!(adapter, AdapterKind::Antigravity | AdapterKind::All) {
         write_file_if_allowed(
@@ -230,6 +265,15 @@ pub fn run_setup(root: &Path, adapter: AdapterKind, force: bool) -> Result<Setup
             &mut report,
         )?;
         write_file_if_allowed(&root.join("CLAUDE.md"), STARTER_AGENTS_MD, force, &mut report)?;
+    }
+
+    if local_only {
+        let policy = GitPolicyConfig {
+            mode: "local_only".to_string(),
+            gitignore: Vec::new(),
+            local_only: git_policy::default_local_only_paths(),
+        };
+        let _ = git_policy::sync_git_policy(root, &policy)?;
     }
 
     Ok(report)

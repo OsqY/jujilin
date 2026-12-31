@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use jujilin::cli::{
-    CiAction, Cli, Commands, DbAction, GateCommand, RecordAction, ScopeAction, SnapshotAction,
-    Stage,
+    AuditAction, CiAction, Cli, Commands, DbAction, GateCommand, GitAction, RecordAction,
+    ScopeAction, SnapshotAction, Stage,
 };
 use jujilin::config::{CONFIG_FILENAME, DatabaseConfig, JujilinConfig, find_project_root};
 use jujilin::state::{
@@ -13,8 +13,8 @@ use jujilin::state::{
     Scope, WorkflowStep, compute_run_hash, resolve_external_spec,
 };
 use jujilin::{
-    branding, brief, ci, db, diff, doctor, gate, portal, renderer, scanner, schema, setup, state,
-    verify,
+    audit, branding, brief, ci, db, diff, doctor, gate, git_policy, portal, renderer, scanner,
+    schema, setup, state, verify,
 };
 
 fn main() {
@@ -56,19 +56,23 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Setup {
             dir,
             adapter,
+            local_only,
             force,
         } => {
             let root = match dir {
                 Some(p) => p,
                 None => std::env::current_dir().context("Failed to read current directory")?,
             };
-            let report = setup::run_setup(&root, adapter, force)?;
+            let report = setup::run_setup(&root, adapter, local_only, force)?;
             println!("jujilin setup complete in {}", root.display());
             for created in report.created {
                 println!("  + {}", created.display());
             }
             for skipped in report.skipped {
                 println!("  = {} (already exists; use --force to overwrite)", skipped.display());
+            }
+            if local_only {
+                println!("  * local-only mode enabled (.git/info/exclude updated; .gitignore untouched)");
             }
             Ok(())
         }
@@ -565,12 +569,15 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 None
             };
+            let audit_report: Option<audit::AuditReport> =
+                state::read_optional_json(&run_dir.join("audit.json"))?;
 
             let html = renderer::render_html(&renderer::RenderContext {
                 scope: &scope,
                 dossier: &dossier,
                 blast: blast.as_ref(),
                 live_db: live_db.as_ref(),
+                audit: audit_report.as_ref(),
                 diffs: &diff_bundle,
                 snapshots: &snapshots,
                 branding: &resolved_branding,
@@ -1192,6 +1199,7 @@ fn run(cli: Cli) -> Result<()> {
                 run,
                 base,
                 require_approval,
+                require_audit,
                 pr_comment,
                 dir,
             } => {
@@ -1203,6 +1211,7 @@ fn run(cli: Cli) -> Result<()> {
                     run.as_deref(),
                     base.as_deref(),
                     require_approval,
+                    require_audit,
                 );
                 let md = rep.to_markdown();
                 if let Some(p) = pr_comment {
@@ -1218,6 +1227,241 @@ fn run(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+
+        Commands::Git { action } => match action {
+            GitAction::Sync { dir } => {
+                let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
+                let rep = git_policy::sync_git_policy(&root, &config.git)?;
+                println!(
+                    "Synced git policy (mode='{}'): .gitignore={} pattern(s) (updated={}), .git/info/exclude={} pattern(s) (updated={})",
+                    config.git.mode,
+                    rep.gitignore_count,
+                    rep.gitignore_updated,
+                    rep.exclude_count,
+                    rep.exclude_updated
+                );
+                for w in &rep.warnings {
+                    eprintln!("warning: {w}");
+                }
+                Ok(())
+            }
+            GitAction::Status { dir } => {
+                let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
+                let (gi, lo) = git_policy::effective_patterns(&config.git);
+                println!("mode:       {}", if config.git.mode.is_empty() { "(unset)" } else { &config.git.mode });
+                println!("gitignore:  {:?}", gi);
+                println!("local_only: {:?}", lo);
+                println!("exclude ok: {}", git_policy::has_exclude_block(&root));
+                for tracked in git_policy::find_tracked_matches(&root, &lo) {
+                    eprintln!("warning: already tracked by git: {tracked}");
+                }
+                Ok(())
+            }
+        },
+
+        Commands::Audit { action } => match action {
+            AuditAction::Init {
+                task,
+                title,
+                symbols,
+                external_repos,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
+                let mut ext_list = Vec::new();
+                for raw in &external_repos {
+                    ext_list.push(resolve_external_spec(raw, &root)?);
+                }
+
+                let temp_scope = Scope {
+                    task_id: task.clone(),
+                    title: title.clone(),
+                    project_name: config.display_project_name(&root),
+                    primary_repo: root.to_string_lossy().to_string(),
+                    modules: Vec::new(),
+                    symbols: symbols.clone(),
+                    external_projects: ext_list,
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                };
+                let diff_bundle = diff::collect_diffs(&temp_scope)?;
+                let mut effective_symbols = symbols;
+                if effective_symbols.is_empty() {
+                    for fd in &diff_bundle.files {
+                        if let Some(stem) = Path::new(&fd.path).file_stem().and_then(|s| s.to_str())
+                            && stem.len() >= 3
+                            && !effective_symbols.contains(&stem.to_string())
+                        {
+                            effective_symbols.push(stem.to_string());
+                        }
+                    }
+                }
+                let mut scope = temp_scope;
+                scope.symbols = effective_symbols.clone();
+
+                let run_dir = state::run_dir(&root, &task);
+                fs::create_dir_all(&run_dir)?;
+                let dossier = Dossier::starter(&scope);
+                state::write_json(&run_dir.join("scope.json"), &scope)?;
+                state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+                state::write_active_run(&root, &task)?;
+
+                let blast = if !effective_symbols.is_empty() {
+                    let b = scanner::scan_scope(&scope, &effective_symbols, 20, 500, false)?;
+                    state::write_json(&run_dir.join("blast-radius.json"), &b)?;
+                    Some(b)
+                } else {
+                    None
+                };
+
+                let brief_md = audit::build_blind_audit_brief(
+                    &scope,
+                    &dossier,
+                    &diff_bundle,
+                    blast.as_ref(),
+                    None,
+                    None,
+                    &[],
+                );
+                let brief_path = run_dir.join("briefs").join("blind-audit.md");
+                if let Some(parent) = brief_path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(&brief_path, brief_md)?;
+                println!("Initialized blind audit run '{task}'");
+                println!("  diff files: {}", diff_bundle.files.len());
+                println!("  symbols:    {}", scope.symbols.join(", "));
+                println!("  brief:      {}", brief_path.display());
+                Ok(())
+            }
+            AuditAction::Brief { run, out, dir } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+                let diffs = diff::collect_diffs(&scope)?;
+                let blast: Option<scanner::BlastRadiusReport> =
+                    state::read_optional_json(&run_dir.join("blast-radius.json"))?;
+                let live_db: Option<db::LiveDbReport> =
+                    state::read_optional_json(&run_dir.join("db-objects.json"))?;
+                let ver: Option<verify::VerificationRecord> =
+                    state::read_optional_json(&run_dir.join("verification.json"))?;
+                let snapshots = verify::load_snapshot_diffs(&root, &run_id);
+
+                let md = audit::build_blind_audit_brief(
+                    &scope,
+                    &dossier,
+                    &diffs,
+                    blast.as_ref(),
+                    live_db.as_ref(),
+                    ver.as_ref(),
+                    &snapshots,
+                );
+                let out_path = out.unwrap_or_else(|| run_dir.join("briefs").join("blind-audit.md"));
+                if let Some(parent) = out_path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(&out_path, md)?;
+                println!("Wrote blind audit brief: {}", out_path.display());
+                Ok(())
+            }
+            AuditAction::Record {
+                verdict,
+                summary,
+                reviewer,
+                mode,
+                findings,
+                missed_repos,
+                missed_edges,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let diffs = diff::collect_diffs(&scope)?;
+
+                let v_upper = verdict.trim().to_ascii_uppercase();
+                if !matches!(v_upper.as_str(), "PASS" | "CONCERNS" | "REJECT") {
+                    bail!("Invalid --verdict '{verdict}'. Must be PASS, CONCERNS, or REJECT.");
+                }
+                let mut parsed_findings = Vec::new();
+                for f in &findings {
+                    parsed_findings.push(audit::parse_finding_spec(f)?);
+                }
+
+                let rep = audit::AuditReport {
+                    audited_at: chrono::Utc::now().to_rfc3339(),
+                    reviewer,
+                    mode,
+                    verdict: v_upper.clone(),
+                    summary,
+                    audited_diff_sha: diffs.diff_sha256,
+                    bias_guards: audit::default_bias_guards(),
+                    findings: parsed_findings,
+                    missed_external_repos: missed_repos,
+                    missed_edge_cases: missed_edges,
+                };
+                state::write_json(&run_dir.join("audit.json"), &rep)?;
+                println!(
+                    "Recorded independent audit for run '{run_id}': verdict={v_upper}, findings={}",
+                    rep.findings.len()
+                );
+                Ok(())
+            }
+        },
+
+        Commands::Handoff {
+            run,
+            blind,
+            out,
+            dir,
+        } => {
+            let root = resolve_dir(dir)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let run_dir = state::run_dir(&root, &run_id);
+            let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+            let dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+            let diffs = diff::collect_diffs(&scope)?;
+            let ver: Option<verify::VerificationRecord> =
+                state::read_optional_json(&run_dir.join("verification.json"))?;
+
+            let md = if blind {
+                let blast: Option<scanner::BlastRadiusReport> =
+                    state::read_optional_json(&run_dir.join("blast-radius.json"))?;
+                let live_db: Option<db::LiveDbReport> =
+                    state::read_optional_json(&run_dir.join("db-objects.json"))?;
+                let snapshots = verify::load_snapshot_diffs(&root, &run_id);
+                audit::build_blind_audit_brief(
+                    &scope,
+                    &dossier,
+                    &diffs,
+                    blast.as_ref(),
+                    live_db.as_ref(),
+                    ver.as_ref(),
+                    &snapshots,
+                )
+            } else {
+                let audit_rep: Option<audit::AuditReport> =
+                    state::read_optional_json(&run_dir.join("audit.json"))?;
+                audit::build_handoff_doc(&scope, &dossier, &diffs, ver.as_ref(), audit_rep.as_ref())
+            };
+
+            if let Some(p) = out {
+                if let Some(parent) = p.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(&p, md)?;
+                println!("Wrote handoff to {}", p.display());
+            } else {
+                print!("{md}");
+            }
+            Ok(())
+        }
 
         Commands::Gate { .. } => unreachable!("handled in main"),
     }
