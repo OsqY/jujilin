@@ -219,8 +219,20 @@ fn resolve_hook_root(cwd: Option<&str>, workspace_paths: &[String]) -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+fn normalize_rel_path(root: &Path, raw: &str) -> String {
+    let p = Path::new(raw);
+    let rel = if p.is_absolute() {
+        p.strip_prefix(root).unwrap_or(p)
+    } else {
+        p
+    };
+    let s = rel.to_string_lossy().replace('\\', "/");
+    s.trim_start_matches("./").to_string()
+}
+
 pub fn evaluate_pre_edit(input: &PreToolUseInput) -> HookDecision {
     let mut shell_reason: Option<&'static str> = None;
+    let mut edit_target: Option<String> = None;
     if let Some(tc) = input.tool_call.as_ref() {
         if is_shell_tool(&tc.name) {
             if let Some(cmd) = extract_shell_command(&tc.args) {
@@ -239,6 +251,7 @@ pub fn evaluate_pre_edit(input: &PreToolUseInput) -> HookDecision {
             {
                 return HookDecision::allow();
             }
+            edit_target = target;
         }
     }
 
@@ -314,6 +327,23 @@ pub fn evaluate_pre_edit(input: &PreToolUseInput) -> HookDecision {
             &hash[..12],
             &hash[..12]
         ));
+    }
+
+    // Optional planned-files scope lock after approval.
+    if config.enforce_planned_files
+        && let Some(raw_target) = edit_target
+    {
+        let rel = normalize_rel_path(&root, &raw_target);
+        let allowed = dossier.proposed_fix.files_to_modify.iter().any(|planned| {
+            let p_norm = planned.replace('\\', "/");
+            let p_clean = p_norm.trim_start_matches("./");
+            rel == p_clean || rel.ends_with(&format!("/{p_clean}"))
+        });
+        if !allowed {
+            return HookDecision::deny(format!(
+                "[jujilin] Scope lock (enforce_planned_files=true): '{rel}' is not listed in dossier.proposed_fix.files_to_modify. Add it via `jujilin record fix --file {rel}`, re-render, and re-approve."
+            ));
+        }
     }
 
     HookDecision::allow()

@@ -1,5 +1,6 @@
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 use regex::Regex;
@@ -34,6 +35,227 @@ pub struct LiveDbReport {
     pub objects: Vec<DbObject>,
     #[serde(default)]
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedDbUri {
+    pub scheme: String,
+    pub user: Option<String>,
+    pub password: Option<String>,
+    pub host: String,
+    pub port: Option<String>,
+    pub database: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbInvocation {
+    pub program: String,
+    pub args: Vec<String>,
+    /// Secrets are passed via child environment variables (e.g. MYSQL_PWD, SQLCMDPASSWORD) rather than CLI args.
+    pub env_overrides: Vec<(String, String)>,
+    pub stdin_sql: Option<String>,
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex_str, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Parse standard database URIs (`scheme://[user[:pass]@]host[:port][/database][?query]`).
+pub fn parse_db_uri(dsn: &str) -> Option<ParsedDbUri> {
+    let (scheme, rest) = dsn.trim().split_once("://")?;
+    let authority_and_path = rest.split('?').next().unwrap_or(rest);
+    let (authority, database) = match authority_and_path.split_once('/') {
+        Some((a, d)) if !d.is_empty() => (a, Some(percent_decode(d))),
+        Some((a, _)) => (a, None),
+        None => (authority_and_path, None),
+    };
+
+    let (creds, host_port) = match authority.rsplit_once('@') {
+        Some((c, hp)) => (Some(c), hp),
+        None => (None, authority),
+    };
+    if host_port.is_empty() {
+        return None;
+    }
+
+    let (user, password) = match creds {
+        Some(c) => match c.split_once(':') {
+            Some((u, p)) => (
+                (!u.is_empty()).then(|| percent_decode(u)),
+                (!p.is_empty()).then(|| percent_decode(p)),
+            ),
+            None => ((!c.is_empty()).then(|| percent_decode(c)), None),
+        },
+        None => (None, None),
+    };
+
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) if !h.is_empty() && p.chars().all(|ch| ch.is_ascii_digit()) => {
+            (h.to_string(), Some(p.to_string()))
+        }
+        _ => (host_port.to_string(), None),
+    };
+
+    Some(ParsedDbUri {
+        scheme: scheme.to_ascii_lowercase(),
+        user,
+        password,
+        host,
+        port,
+        database,
+    })
+}
+
+/// Build a native CLI invocation for each database engine, keeping credentials out of CLI args where supported.
+pub fn build_cli_invocation(engine: &str, dsn: &str, sql: &str) -> Result<DbInvocation> {
+    let eng = engine.to_ascii_lowercase();
+    match eng.as_str() {
+        "sqlite" | "sqlite3" => Ok(DbInvocation {
+            program: "sqlite3".to_string(),
+            args: vec![
+                "-readonly".to_string(),
+                "-json".to_string(),
+                dsn.to_string(),
+                sql.to_string(),
+            ],
+            env_overrides: Vec::new(),
+            stdin_sql: None,
+        }),
+        "postgres" | "postgresql" | "pg" => Ok(DbInvocation {
+            program: "psql".to_string(),
+            args: vec![
+                dsn.to_string(),
+                "-AtF".to_string(),
+                "\t".to_string(),
+                "-v".to_string(),
+                "ON_ERROR_STOP=1".to_string(),
+                "-c".to_string(),
+                sql.to_string(),
+            ],
+            env_overrides: Vec::new(),
+            stdin_sql: None,
+        }),
+        "mysql" | "mariadb" => {
+            let mut args = vec![
+                "--batch".to_string(),
+                "--raw".to_string(),
+                "--skip-column-names".to_string(),
+            ];
+            let mut env_overrides = Vec::new();
+            if let Some(uri) = parse_db_uri(dsn) {
+                args.push("-h".to_string());
+                args.push(uri.host);
+                if let Some(port) = uri.port {
+                    args.push("-P".to_string());
+                    args.push(port);
+                }
+                if let Some(user) = uri.user {
+                    args.push("-u".to_string());
+                    args.push(user);
+                }
+                if let Some(pw) = uri.password {
+                    env_overrides.push(("MYSQL_PWD".to_string(), pw));
+                }
+                if let Some(db) = uri.database {
+                    args.push(db);
+                }
+            } else {
+                args.push(dsn.to_string());
+            }
+            args.push("-e".to_string());
+            args.push(sql.to_string());
+            Ok(DbInvocation {
+                program: "mysql".to_string(),
+                args,
+                env_overrides,
+                stdin_sql: None,
+            })
+        }
+        "mssql" | "sqlserver" => {
+            let mut args = vec![
+                "-C".to_string(),
+                "-h".to_string(),
+                "-1".to_string(),
+                "-W".to_string(),
+                "-s".to_string(),
+                "\t".to_string(),
+            ];
+            let mut env_overrides = Vec::new();
+            if let Some(uri) = parse_db_uri(dsn) {
+                let server = match uri.port {
+                    Some(p) => format!("{},{p}", uri.host),
+                    None => uri.host,
+                };
+                args.push("-S".to_string());
+                args.push(server);
+                if let Some(db) = uri.database {
+                    args.push("-d".to_string());
+                    args.push(db);
+                }
+                if let Some(user) = uri.user {
+                    args.push("-U".to_string());
+                    args.push(user);
+                } else {
+                    args.push("-E".to_string());
+                }
+                if let Some(pw) = uri.password {
+                    env_overrides.push(("SQLCMDPASSWORD".to_string(), pw));
+                }
+            } else {
+                args.push("-S".to_string());
+                args.push(dsn.to_string());
+                args.push("-E".to_string());
+            }
+            args.push("-Q".to_string());
+            args.push(sql.to_string());
+            Ok(DbInvocation {
+                program: "sqlcmd".to_string(),
+                args,
+                env_overrides,
+                stdin_sql: None,
+            })
+        }
+        "oracle" => {
+            let connect_str = if let Some(uri) = parse_db_uri(dsn) {
+                let auth = match (uri.user, uri.password) {
+                    (Some(u), Some(p)) => format!("{u}/{p}@"),
+                    (Some(u), None) => format!("{u}@"),
+                    _ => String::new(),
+                };
+                let port = uri.port.unwrap_or_else(|| "1521".to_string());
+                let svc = uri.database.unwrap_or_default();
+                format!("{auth}{}:{port}/{svc}", uri.host)
+            } else {
+                dsn.to_string()
+            };
+            let stdin_sql = format!(
+                "SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767 COLSEP '\t' TRIMSPOOL ON;\n{sql}\nEXIT;\n"
+            );
+            Ok(DbInvocation {
+                program: "sqlplus".to_string(),
+                args: vec!["-S".to_string(), "-L".to_string(), connect_str],
+                env_overrides: Vec::new(),
+                stdin_sql: Some(stdin_sql),
+            })
+        }
+        _ => anyhow::bail!("Unsupported database engine '{engine}'"),
+    }
 }
 
 /// Strictly read-only SQL introspection queries per engine.
@@ -239,7 +461,6 @@ pub fn parse_sqlite_json(
         let sql = row["sql"].as_str().unwrap_or("").trim().to_string();
 
         if obj_type == "table" {
-            // Extract foreign keys and CHECK constraints from table DDL.
             for (idx, cap) in fk_re.captures_iter(&sql).enumerate() {
                 let def = cap[1].trim().to_string();
                 let hay = format!("{tbl_name} {def}");
@@ -323,6 +544,24 @@ pub fn resolve_dsn(cfg: &DatabaseConfig) -> Result<String> {
     )
 }
 
+fn execute_invocation(inv: &DbInvocation) -> Result<std::process::Output> {
+    let mut cmd = Command::new(&inv.program);
+    cmd.args(&inv.args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (k, v) in &inv.env_overrides {
+        cmd.env(k, v);
+    }
+    if let Some(sql) = &inv.stdin_sql {
+        cmd.stdin(Stdio::piped());
+        let mut child = cmd.spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(sql.as_bytes());
+        }
+        Ok(child.wait_with_output()?)
+    } else {
+        Ok(cmd.output()?)
+    }
+}
+
 /// Inspect one or more configured databases using strictly read-only CLI queries.
 /// Credentials / DSNs are NEVER written into the returned `LiveDbReport`.
 pub fn inspect_databases(
@@ -356,7 +595,6 @@ pub fn inspect_databases(
             }
         };
 
-        // For SQLite, resolve relative file paths against project root.
         let effective_dsn = if matches!(engine.as_str(), "sqlite" | "sqlite3") {
             let p = Path::new(&raw_dsn);
             if p.is_absolute() {
@@ -378,26 +616,15 @@ pub fn inspect_databases(
 
         let mut db_succeeded = false;
         for (qname, sql) in queries {
-            let output = match engine.as_str() {
-                "sqlite" | "sqlite3" => Command::new(bin)
-                    .args(["-readonly", "-json", &effective_dsn, &sql])
-                    .output(),
-                "postgres" | "postgresql" | "pg" => Command::new(bin)
-                    .args([&effective_dsn, "-AtF", "\t", "-v", "ON_ERROR_STOP=1", "-c", &sql])
-                    .output(),
-                "mysql" | "mariadb" => Command::new(bin)
-                    .args(["--batch", "--raw", "--skip-column-names", &effective_dsn, "-e", &sql])
-                    .output(),
-                "mssql" | "sqlserver" => Command::new(bin)
-                    .args(["-C", "-h", "-1", "-W", "-s", "\t", "-i", "/dev/stdin", "-Q", &sql])
-                    .output(),
-                "oracle" => Command::new(bin)
-                    .args(["-S", &effective_dsn])
-                    .output(),
-                _ => continue,
+            let inv = match build_cli_invocation(&engine, &effective_dsn, &sql) {
+                Ok(i) => i,
+                Err(e) => {
+                    report.warnings.push(format!("{e}"));
+                    break;
+                }
             };
 
-            let out = match output {
+            let out = match execute_invocation(&inv) {
                 Ok(o) => o,
                 Err(e) => {
                     report.warnings.push(format!(
@@ -443,6 +670,52 @@ pub fn inspect_databases(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_secure_cli_invocations_for_mysql_mssql_oracle() {
+        let mysql = build_cli_invocation(
+            "mysql",
+            "mysql://reader:s%40cret@db.internal:3307/erp_db",
+            "SELECT 1;",
+        )
+        .unwrap();
+        assert_eq!(mysql.program, "mysql");
+        assert!(mysql.args.contains(&"db.internal".to_string()));
+        assert!(mysql.args.contains(&"3307".to_string()));
+        assert!(mysql.args.contains(&"reader".to_string()));
+        assert!(mysql.args.contains(&"erp_db".to_string()));
+        assert!(!mysql.args.iter().any(|a| a.contains("s@cret")));
+        assert_eq!(
+            mysql.env_overrides,
+            vec![("MYSQL_PWD".to_string(), "s@cret".to_string())]
+        );
+
+        let mssql = build_cli_invocation(
+            "mssql",
+            "sqlserver://sa:toppass@sql.corp:1433/Billing",
+            "SELECT 1;",
+        )
+        .unwrap();
+        assert_eq!(mssql.program, "sqlcmd");
+        assert!(mssql.args.contains(&"sql.corp,1433".to_string()));
+        assert!(mssql.args.contains(&"Billing".to_string()));
+        assert!(!mssql.args.iter().any(|a| a.contains("toppass")));
+        assert!(!mssql.args.iter().any(|a| a == "-i"));
+        assert_eq!(
+            mssql.env_overrides,
+            vec![("SQLCMDPASSWORD".to_string(), "toppass".to_string())]
+        );
+
+        let oracle = build_cli_invocation(
+            "oracle",
+            "oracle://ro_user:opw@ora.corp:1521/ORCL",
+            "SELECT 1 FROM dual;",
+        )
+        .unwrap();
+        assert_eq!(oracle.program, "sqlplus");
+        assert!(oracle.stdin_sql.as_deref().unwrap().contains("EXIT;"));
+        assert!(oracle.args.contains(&"ro_user/opw@ora.corp:1521/ORCL".to_string()));
+    }
 
     #[test]
     fn parses_postgres_tsv_stored_procedures_and_triggers() {

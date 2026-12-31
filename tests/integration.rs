@@ -754,3 +754,92 @@ CREATE TRIGGER trg_orders_touch AFTER UPDATE ON orders BEGIN SELECT 1; END;
     assert!(portal_html.contains("jujilin Verification Archive"));
     assert!(portal_html.contains("v2-run"));
 }
+
+#[test]
+fn v02_scope_lock_record_cli_ci_check_and_book_upgrades() {
+    use jujilin::ci::run_ci_check;
+    use jujilin::config::JujilinConfig;
+
+    let ws = tempdir().unwrap();
+    let root = ws.path();
+    Command::new("git").args(["init", "-q"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(root).status().unwrap();
+    Command::new("git").args(["config", "user.name", "T"]).current_dir(root).status().unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/allowed.rs"), "pub fn a() {}\n").unwrap();
+    fs::write(root.join("src/other.rs"), "pub fn b() {}\n").unwrap();
+    Command::new("git").args(["add", "."]).current_dir(root).status().unwrap();
+    Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(root).status().unwrap();
+
+    fs::write(
+        root.join("jujilin.yaml"),
+        "project:\n  name: v02\nenforce_planned_files: true\nmodules:\n  core:\n    paths: ['src/**']\n",
+    )
+    .unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_jujilin");
+    assert!(
+        Command::new(bin)
+            .args(["init", "--task", "r1", "--title", "Scope lock test", "--dir"])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // Populate complete dossier using atomic `jujilin record` commands!
+    for args in [
+        vec!["record", "problem", "--description", "Prevent unintended edits", "--risk", "HIGH"],
+        vec!["record", "step", "--layer", "http", "--component", "Handler", "--location", "src/allowed.rs:1"],
+        vec!["record", "diagnostic", "--root-cause", "Missing guard", "--proof", "Repro fails"],
+        vec!["record", "edge-case", "--id", "EC-01", "--title", "Null input", "--scenario", "Empty body", "--mitigation", "Return 400", "--status", "verified"],
+        vec!["record", "fix", "--strategy", "Guard allowed.rs only", "--file", "src/allowed.rs"],
+    ] {
+        let mut cmd = Command::new(bin);
+        cmd.args(args).arg("--dir").arg(root);
+        assert!(cmd.status().unwrap().success());
+    }
+
+    assert!(Command::new(bin).args(["render", "--stage", "pre-edit", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["approve", "--run", "r1", "--dir"]).arg(root).status().unwrap().success());
+
+    // Scope lock allows editing src/allowed.rs and denies src/other.rs!
+    let edit_allowed = PreToolUseInput {
+        cwd: Some(root.to_string_lossy().to_string()),
+        workspace_paths: vec![],
+        tool_call: Some(ToolCallPayload {
+            name: "edit_file".to_string(),
+            args: serde_json::json!({ "Path": root.join("src/allowed.rs").to_string_lossy() }),
+        }),
+    };
+    let edit_other = PreToolUseInput {
+        cwd: Some(root.to_string_lossy().to_string()),
+        workspace_paths: vec![],
+        tool_call: Some(ToolCallPayload {
+            name: "edit_file".to_string(),
+            args: serde_json::json!({ "Path": root.join("src/other.rs").to_string_lossy() }),
+        }),
+    };
+    assert_eq!(evaluate_pre_edit(&edit_allowed).decision, "allow");
+    assert_eq!(evaluate_pre_edit(&edit_other).decision, "deny");
+
+    // Edit allowed file, mark final, verify, render final HTML book (with split diff & approve note).
+    fs::write(root.join("src/allowed.rs"), "pub fn a() { let _ = 1; }\n").unwrap();
+    assert!(Command::new(bin).args(["record", "fix", "--stage", "final", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["verify", "--cmd", "echo ok", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["render", "--stage", "final", "--dir"]).arg(root).status().unwrap().success());
+    assert!(Command::new(bin).args(["approve", "--run", "r1", "--dir"]).arg(root).status().unwrap().success());
+
+    let final_html = fs::read_to_string(root.join(".jujilin/runs/r1/02-final-verification.html")).unwrap();
+    assert!(final_html.contains("diff-table-split"));
+    assert!(final_html.contains(r#"id="diff-mode-toggle""#));
+    assert!(final_html.contains(r#"id="diff-filter""#));
+    assert!(final_html.contains(r#"id="approve-note""#));
+
+    // CI check passes and emits PR Markdown summary.
+    let cfg = JujilinConfig::load_optional(root).unwrap();
+    let ci_rep = run_ci_check(root, &cfg, Some("r1"), None, true);
+    assert!(ci_rep.passed, "CI errors: {:?}", ci_rep.errors);
+    assert!(ci_rep.touched_modules.contains(&"core".to_string()));
+    assert!(ci_rep.to_markdown().contains("**PASSED**"));
+}

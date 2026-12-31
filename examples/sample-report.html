@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light" data-sidebar="open" data-view="book">
+<html lang="en" data-theme="light" data-sidebar="open" data-view="book" data-diff-mode="unified">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -658,6 +658,44 @@ section.card > h2 {
   height: auto;
 }
 
+.status-banner {
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  font-size: 0.88rem;
+  border: 1px solid var(--border);
+}
+
+.status-banner-warn {
+  background: var(--warn-soft);
+  color: var(--text);
+}
+
+.status-banner-ok {
+  background: var(--ok-soft);
+  color: var(--text);
+}
+
+:root[data-diff-mode="unified"] .diff-table-split {
+  display: none;
+}
+
+:root[data-diff-mode="split"] .diff-table-unified {
+  display: none;
+}
+
+.diff-table-split .split-cell {
+  width: 45%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.split-empty {
+  background: var(--surface-muted);
+  opacity: 0.55;
+}
+
 .flow-step {
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1081,6 +1119,7 @@ footer.footer {
 <div class="kpi-card"><div class="kpi-label">Diff Footprint</div><div class="kpi-value">2 files</div><div class="kpi-sub">+4 / -3 lines</div></div>
 <div class="kpi-card"><div class="kpi-label">Verification</div><div class="kpi-value">3 / 3</div><div class="kpi-sub">Passing checks</div></div>
 </div>
+<div class="status-banner status-banner-ok"><strong>Ready for review:</strong> all 2 external repo(s) checked and no unresolved <code>needs_human_check</code> blockers.</div>
 <div class="problem-body">
 <p><strong>Omitted fields reset to default 0.0 during partial updates</strong></p>
 <p>PATCH /api/v1/orders/:id deserializes payloads using struct defaults, so omitting discount_rate overwrites persisted values with 0.0.</p>
@@ -1121,6 +1160,7 @@ footer.footer {
 after:  { id: 881, discount_rate: 0.00, note: &quot;updated&quot; }</pre></div>
 </section>
 <section id="impact" class="chapter card" data-chapter="impact" data-chapter-title="4. Cross-Project Impact"><h2><span><span class="section-num">4</span>Cross-Project Impact Matrix</span><span class="badge badge-soft">2 / 2 external checked</span></h2>
+<div class="workflow-svg-wrap"><svg class="workflow-svg" viewBox="0 0 640 192" width="640" height="192" role="img" aria-label="System coupling diagram"><rect x="14" y="68" width="190" height="56" rx="10" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.5"/><text x="26" y="89" font-size="10" font-weight="700" fill="var(--accent-text)">PRIMARY PROJECT</text><text x="26" y="108" font-size="12.5" font-weight="700" fill="var(--text)">orders-platform</text><path d="M 204,96 C 284,96 310,36 390,36" fill="none" stroke="var(--ok)" stroke-width="1.75"/><rect x="390" y="12" width="230" height="48" rx="10" fill="var(--bg)" stroke="var(--ok)" stroke-width="1.5"/><text x="402" y="32" font-size="12" font-weight="700" fill="var(--text)">notification-worker</text><text x="402" y="48" font-size="10" fill="var(--text-muted)">CHECKED · LOW</text><path d="M 204,96 C 284,96 310,96 390,96" fill="none" stroke="var(--ok)" stroke-width="1.75"/><rect x="390" y="72" width="230" height="48" rx="10" fill="var(--bg)" stroke="var(--ok)" stroke-width="1.5"/><text x="402" y="92" font-size="12" font-weight="700" fill="var(--text)">reporting-sync</text><text x="402" y="108" font-size="10" fill="var(--text-muted)">CHECKED · LOW</text><path d="M 204,96 C 284,96 310,156 390,156" fill="none" stroke="var(--accent)" stroke-width="1.75"/><rect x="390" y="132" width="230" height="48" rx="10" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.5"/><text x="402" y="152" font-size="12" font-weight="700" fill="var(--text)">Live Database</text><text x="402" y="168" font-size="10" fill="var(--text-muted)">3 object(s) matched</text></svg></div>
 <div class="filter-bar"><input id="impact-filter" class="filter-input" type="search" placeholder="Filter projects, couplings, or file paths..."></div>
 <div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Coupling</th><th>Risk</th><th>Analysis &amp; References</th><th>Action</th></tr></thead><tbody>
 <tr id="ext-0" data-impact-row><td><strong>notification-worker</strong></td><td><span class="badge badge-ok">CHECKED</span></td><td>event:order.updated</td><td><span class="badge badge-ok">LOW</span></td><td>Event payload always emits full persisted Order snapshot; no contract change.<br><span class="muted mono" style="font-size:0.78rem;">src/handlers/order_updated.ts:28</span></td><td>None</td></tr>
@@ -1199,9 +1239,10 @@ END; $$;</pre>
 <p><strong>Rollback Plan:</strong> Revert single commit; zero DB schema migration required.</p>
 <p><strong>Planned Files:</strong> 
 <code class="badge badge-soft" style="text-transform:none;margin-right:4px;">src/orders/dto.rs</code><code class="badge badge-soft" style="text-transform:none;margin-right:4px;">src/orders/service.rs</code></p>
-<div id="diff-file-0" class="diff-file">
+<div class="filter-bar"><input id="diff-filter" class="filter-input" type="search" placeholder="Filter diff files..."><button id="diff-mode-toggle" class="btn" type="button">Split View</button><button id="diff-expand-all" class="btn" type="button">Expand All</button><button id="diff-collapse-all" class="btn" type="button">Collapse All</button></div>
+<div id="diff-file-0" class="diff-file" data-diff-file data-diff-path="src/orders/dto.rs">
 <button type="button" class="diff-file-head" data-diff-toggle><span><span class="badge badge-soft">primary</span> <span class="mono">src/orders/dto.rs</span></span><span><span class="badge badge-ok">+1</span> <span class="badge badge-bad">-2</span></span></button>
-<div class="diff-file-body"><table class="diff-table"><tbody>
+<div class="diff-file-body"><table class="diff-table diff-table-unified"><tbody>
 <tr class="diff-hunk"><td class="diff-ln">...</td><td class="diff-ln">...</td><td>@@ -11,5 +11,5 @@</td></tr>
 <tr class=""><td class="diff-ln">11</td><td class="diff-ln">11</td><td> pub struct OrderPatchDto {</td></tr>
 <tr class=""><td class="diff-ln">12</td><td class="diff-ln">12</td><td>     pub note: Option&lt;String&gt;,</td></tr>
@@ -1209,15 +1250,29 @@ END; $$;</pre>
 <tr class="diff-del"><td class="diff-ln">14</td><td class="diff-ln"></td><td>-    pub discount_rate: f64,</td></tr>
 <tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">13</td><td>+    pub discount_rate: Option&lt;f64&gt;,</td></tr>
 <tr class=""><td class="diff-ln">15</td><td class="diff-ln">14</td><td> }</td></tr>
+</tbody></table>
+<table class="diff-table diff-table-split"><tbody>
+<tr class="diff-hunk"><td class="diff-ln">...</td><td>@@ -11,5 +11,5 @@</td><td class="diff-ln">...</td><td></td></tr>
+<tr><td class="diff-ln">11</td><td class="split-cell">pub struct OrderPatchDto {</td><td class="diff-ln">11</td><td class="split-cell">pub struct OrderPatchDto {</td></tr>
+<tr><td class="diff-ln">12</td><td class="split-cell">    pub note: Option&lt;String&gt;,</td><td class="diff-ln">12</td><td class="split-cell">    pub note: Option&lt;String&gt;,</td></tr>
+<tr><td class="diff-ln diff-del">13</td><td class="split-cell diff-del">    #[serde(default)]</td><td class="diff-ln diff-add">13</td><td class="split-cell diff-add">    pub discount_rate: Option&lt;f64&gt;,</td></tr>
+<tr><td class="diff-ln diff-del">14</td><td class="split-cell diff-del">    pub discount_rate: f64,</td><td class="diff-ln split-empty"></td><td class="split-cell split-empty"></td></tr>
+<tr><td class="diff-ln">15</td><td class="split-cell">}</td><td class="diff-ln">14</td><td class="split-cell">}</td></tr>
 </tbody></table></div></div>
-<div id="diff-file-1" class="diff-file">
+<div id="diff-file-1" class="diff-file" data-diff-file data-diff-path="src/orders/service.rs">
 <button type="button" class="diff-file-head" data-diff-toggle><span><span class="badge badge-soft">primary</span> <span class="mono">src/orders/service.rs</span></span><span><span class="badge badge-ok">+3</span> <span class="badge badge-bad">-1</span></span></button>
-<div class="diff-file-body"><table class="diff-table"><tbody>
+<div class="diff-file-body"><table class="diff-table diff-table-unified"><tbody>
 <tr class="diff-hunk"><td class="diff-ln">...</td><td class="diff-ln">...</td><td>@@ -71,4 +71,6 @@</td></tr>
 <tr class="diff-del"><td class="diff-ln">71</td><td class="diff-ln"></td><td>-    order.discount_rate = dto.discount_rate;</td></tr>
 <tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">71</td><td>+    if let Some(rate) = dto.discount_rate {</td></tr>
 <tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">72</td><td>+        order.discount_rate = rate;</td></tr>
 <tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">73</td><td>+    }</td></tr>
+</tbody></table>
+<table class="diff-table diff-table-split"><tbody>
+<tr class="diff-hunk"><td class="diff-ln">...</td><td>@@ -71,4 +71,6 @@</td><td class="diff-ln">...</td><td></td></tr>
+<tr><td class="diff-ln diff-del">71</td><td class="split-cell diff-del">    order.discount_rate = dto.discount_rate;</td><td class="diff-ln diff-add">71</td><td class="split-cell diff-add">    if let Some(rate) = dto.discount_rate {</td></tr>
+<tr><td class="diff-ln split-empty"></td><td class="split-cell split-empty"></td><td class="diff-ln diff-add">72</td><td class="split-cell diff-add">        order.discount_rate = rate;</td></tr>
+<tr><td class="diff-ln split-empty"></td><td class="split-cell split-empty"></td><td class="diff-ln diff-add">73</td><td class="split-cell diff-add">    }</td></tr>
 </tbody></table></div></div>
 </section>
 <section id="verification" class="chapter card" data-chapter="verification" data-chapter-title="7. Verification Evidence"><h2><span><span class="section-num">7</span>Verification Evidence</span></h2>
@@ -1246,8 +1301,9 @@ END; $$;</pre>
   <label><input type="checkbox"> <span>All detected edge cases have acceptable mitigations or explicit human notes.</span></label>
   <label><input type="checkbox"> <span>Diff footprint and verification outputs match the intended change.</span></label>
 </div>
+<div style="margin-bottom:10px;"><input id="approve-note" class="filter-input" type="text" placeholder="Optional sign-off note (appended as --note &quot;...&quot;)..." style="width:100%;"></div>
 <div class="approve-bar">
-  <code id="approve-cmd-text" class="approve-cmd">jujilin approve --run ord-142 --sha 432fa5c435e9</code>
+  <code id="approve-cmd-text" class="approve-cmd" data-base-cmd="jujilin approve --run ord-142 --sha 432fa5c435e9">jujilin approve --run ord-142 --sha 432fa5c435e9</code>
   <button id="copy-approve" class="btn btn-primary" type="button">Copy Command</button>
 </div>
 </section>
@@ -1539,7 +1595,7 @@ END; $$;</pre>
     });
   });
 
-  // ---------- Diff Collapse Toggles ----------
+  // ---------- Diff Collapse Toggles & Toolbar ----------
   document.querySelectorAll('[data-diff-toggle]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = btn.closest('.diff-file');
@@ -1547,9 +1603,60 @@ END; $$;</pre>
     });
   });
 
-  // ---------- Copy Approval Command ----------
+  const diffFilter = document.getElementById('diff-filter');
+  if (diffFilter) {
+    diffFilter.addEventListener('input', () => {
+      const q = diffFilter.value.trim().toLowerCase();
+      document.querySelectorAll('[data-diff-file]').forEach((card) => {
+        const p = card.getAttribute('data-diff-path') || '';
+        card.style.display = !q || p.includes(q) ? '' : 'none';
+      });
+    });
+  }
+
+  const diffModeBtn = document.getElementById('diff-mode-toggle');
+  if (diffModeBtn) {
+    const syncDiffMode = () => {
+      diffModeBtn.textContent = root.getAttribute('data-diff-mode') === 'split' ? 'Unified View' : 'Split View';
+    };
+    syncDiffMode();
+    diffModeBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-diff-mode') === 'split' ? 'unified' : 'split';
+      root.setAttribute('data-diff-mode', next);
+      syncDiffMode();
+    });
+  }
+
+  const expandAllBtn = document.getElementById('diff-expand-all');
+  if (expandAllBtn) {
+    expandAllBtn.addEventListener('click', () => {
+      document.querySelectorAll('[data-diff-file]').forEach((c) => c.classList.remove('collapsed'));
+    });
+  }
+
+  const collapseAllBtn = document.getElementById('diff-collapse-all');
+  if (collapseAllBtn) {
+    collapseAllBtn.addEventListener('click', () => {
+      document.querySelectorAll('[data-diff-file]').forEach((c) => c.classList.add('collapsed'));
+    });
+  }
+
+  // ---------- Live Sign-Off Note & Copy Approval Command ----------
   const copyBtn = document.getElementById('copy-approve');
   const cmdEl = document.getElementById('approve-cmd-text');
+  const noteInput = document.getElementById('approve-note');
+  if (noteInput && cmdEl) {
+    const base = cmdEl.getAttribute('data-base-cmd') || cmdEl.textContent.trim();
+    noteInput.addEventListener('input', () => {
+      const raw = noteInput.value.trim();
+      if (!raw) {
+        cmdEl.textContent = base;
+      } else {
+        const escaped = raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        cmdEl.textContent = base + ' --note "' + escaped + '"';
+      }
+    });
+  }
   if (copyBtn && cmdEl) {
     copyBtn.addEventListener('click', async () => {
       const text = cmdEl.textContent.trim();

@@ -274,11 +274,11 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         })
         .collect();
 
-    let mut out = String::with_capacity(40 * 1024);
+    let mut out = String::with_capacity(48 * 1024);
     let _ = writeln!(out, "<!DOCTYPE html>");
     let _ = writeln!(
         out,
-        r#"<html lang="en" data-theme="light" data-sidebar="open" data-view="book">"#
+        r#"<html lang="en" data-theme="light" data-sidebar="open" data-view="book" data-diff-mode="unified">"#
     );
     let _ = writeln!(out, "<head>");
     let _ = writeln!(out, r#"<meta charset="utf-8">"#);
@@ -463,6 +463,31 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     );
     let _ = writeln!(out, "</div>");
 
+    // Blocker / readiness summary banner.
+    let unchecked_ext = ctx
+        .dossier
+        .external_impacts
+        .iter()
+        .filter(|e| !e.checked)
+        .count();
+    let needs_check_ec = ctx
+        .dossier
+        .edge_cases
+        .iter()
+        .filter(|e| e.status == "needs_human_check")
+        .count();
+    if unchecked_ext > 0 || needs_check_ec > 0 {
+        let _ = writeln!(
+            out,
+            r#"<div class="status-banner status-banner-warn"><strong>Attention before sign-off:</strong> {unchecked_ext} unchecked external repo(s) · {needs_check_ec} edge case(s) marked <code>needs_human_check</code>.</div>"#
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            r#"<div class="status-banner status-banner-ok"><strong>Ready for review:</strong> all {ext_total} external repo(s) checked and no unresolved <code>needs_human_check</code> blockers.</div>"#
+        );
+    }
+
     let _ = writeln!(out, r#"<div class="problem-body">"#);
     if !ctx.dossier.problem.summary.trim().is_empty() {
         let _ = writeln!(
@@ -572,6 +597,15 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         out,
         r#"<section id="impact" class="chapter card" data-chapter="impact" data-chapter-title="4. Cross-Project Impact"><h2><span><span class="section-num">4</span>Cross-Project Impact Matrix</span><span class="badge badge-soft">{ext_checked} / {ext_total} external checked</span></h2>"#
     );
+    let db_count = ctx.live_db.map_or(0, |d| d.objects.len());
+    if !ctx.dossier.external_impacts.is_empty() || db_count > 0 {
+        let svg = render_coupling_svg(
+            &ctx.scope.project_name,
+            &ctx.dossier.external_impacts,
+            db_count,
+        );
+        let _ = writeln!(out, r#"<div class="workflow-svg-wrap">{svg}</div>"#);
+    }
     let _ = writeln!(
         out,
         r#"<div class="filter-bar"><input id="impact-filter" class="filter-input" type="search" placeholder="Filter projects, couplings, or file paths..."></div>"#
@@ -831,6 +865,10 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     }
 
     if !ctx.diffs.files.is_empty() {
+        let _ = writeln!(
+            out,
+            r#"<div class="filter-bar"><input id="diff-filter" class="filter-input" type="search" placeholder="Filter diff files..."><button id="diff-mode-toggle" class="btn" type="button">Split View</button><button id="diff-expand-all" class="btn" type="button">Expand All</button><button id="diff-collapse-all" class="btn" type="button">Collapse All</button></div>"#
+        );
         for (i, fd) in ctx.diffs.files.iter().enumerate() {
             render_file_diff(&mut out, i, fd);
         }
@@ -964,12 +1002,14 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
   <label><input type="checkbox"> <span>All detected edge cases have acceptable mitigations or explicit human notes.</span></label>
   <label><input type="checkbox"> <span>Diff footprint and verification outputs match the intended change.</span></label>
 </div>
+<div style="margin-bottom:10px;"><input id="approve-note" class="filter-input" type="text" placeholder="Optional sign-off note (appended as --note &quot;...&quot;)..." style="width:100%;"></div>
 <div class="approve-bar">
-  <code id="approve-cmd-text" class="approve-cmd">{}</code>
+  <code id="approve-cmd-text" class="approve-cmd" data-base-cmd="{}">{}</code>
   <button id="copy-approve" class="btn btn-primary" type="button">Copy Command</button>
 </div>
 </section>"#,
         escape_html(&ctx.scope.task_id),
+        escape_html(&approve_cmd),
         escape_html(&approve_cmd)
     );
 
@@ -997,7 +1037,11 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
 }
 
 fn render_file_diff(out: &mut String, idx: usize, fd: &FileDiff) {
-    let _ = writeln!(out, r#"<div id="diff-file-{idx}" class="diff-file">"#);
+    let _ = writeln!(
+        out,
+        r#"<div id="diff-file-{idx}" class="diff-file" data-diff-file data-diff-path="{}">"#,
+        escape_html(&fd.path.to_ascii_lowercase())
+    );
     let _ = writeln!(
         out,
         r#"<button type="button" class="diff-file-head" data-diff-toggle><span><span class="badge badge-soft">{}</span> <span class="mono">{}</span></span><span><span class="badge badge-ok">+{}</span> <span class="badge badge-bad">-{}</span></span></button>"#,
@@ -1006,7 +1050,8 @@ fn render_file_diff(out: &mut String, idx: usize, fd: &FileDiff) {
         fd.additions,
         fd.deletions
     );
-    let _ = writeln!(out, r#"<div class="diff-file-body"><table class="diff-table"><tbody>"#);
+    // Unified view table
+    let _ = writeln!(out, r#"<div class="diff-file-body"><table class="diff-table diff-table-unified"><tbody>"#);
     for hunk in &fd.hunks {
         let _ = writeln!(
             out,
@@ -1028,7 +1073,187 @@ fn render_file_diff(out: &mut String, idx: usize, fd: &FileDiff) {
             );
         }
     }
+    let _ = writeln!(out, "</tbody></table>");
+
+    // Split side-by-side view table
+    let _ = writeln!(out, r#"<table class="diff-table diff-table-split"><tbody>"#);
+    for hunk in &fd.hunks {
+        let _ = writeln!(
+            out,
+            r#"<tr class="diff-hunk"><td class="diff-ln">...</td><td>{}</td><td class="diff-ln">...</td><td></td></tr>"#,
+            escape_html(&hunk.header)
+        );
+        let mut i = 0usize;
+        while i < hunk.lines.len() {
+            match hunk.lines[i].kind {
+                LineKind::Context => {
+                    let l = &hunk.lines[i];
+                    let ol = l.old_line.map_or(String::new(), |n| n.to_string());
+                    let nl = l.new_line.map_or(String::new(), |n| n.to_string());
+                    let esc = escape_html(&l.text);
+                    let _ = writeln!(
+                        out,
+                        r#"<tr><td class="diff-ln">{ol}</td><td class="split-cell">{esc}</td><td class="diff-ln">{nl}</td><td class="split-cell">{esc}</td></tr>"#
+                    );
+                    i += 1;
+                }
+                LineKind::Del => {
+                    let del_start = i;
+                    while i < hunk.lines.len() && hunk.lines[i].kind == LineKind::Del {
+                        i += 1;
+                    }
+                    let add_start = i;
+                    while i < hunk.lines.len() && hunk.lines[i].kind == LineKind::Add {
+                        i += 1;
+                    }
+                    let dels = &hunk.lines[del_start..add_start];
+                    let adds = &hunk.lines[add_start..i];
+                    let pairs = dels.len().max(adds.len());
+                    for k in 0..pairs {
+                        let (l_cls, l_ln, l_txt) = match dels.get(k) {
+                            Some(d) => (
+                                "diff-del",
+                                d.old_line.map_or(String::new(), |n| n.to_string()),
+                                escape_html(&d.text),
+                            ),
+                            None => ("split-empty", String::new(), String::new()),
+                        };
+                        let (r_cls, r_ln, r_txt) = match adds.get(k) {
+                            Some(a) => (
+                                "diff-add",
+                                a.new_line.map_or(String::new(), |n| n.to_string()),
+                                escape_html(&a.text),
+                            ),
+                            None => ("split-empty", String::new(), String::new()),
+                        };
+                        let _ = writeln!(
+                            out,
+                            r#"<tr><td class="diff-ln {l_cls}">{l_ln}</td><td class="split-cell {l_cls}">{l_txt}</td><td class="diff-ln {r_cls}">{r_ln}</td><td class="split-cell {r_cls}">{r_txt}</td></tr>"#
+                        );
+                    }
+                }
+                LineKind::Add => {
+                    let a = &hunk.lines[i];
+                    let nl = a.new_line.map_or(String::new(), |n| n.to_string());
+                    let esc = escape_html(&a.text);
+                    let _ = writeln!(
+                        out,
+                        r#"<tr><td class="diff-ln split-empty"></td><td class="split-cell split-empty"></td><td class="diff-ln diff-add">{nl}</td><td class="split-cell diff-add">{esc}</td></tr>"#
+                    );
+                    i += 1;
+                }
+            }
+        }
+    }
     let _ = writeln!(out, "</tbody></table></div></div>");
+}
+
+fn render_coupling_svg(
+    primary_name: &str,
+    impacts: &[crate::state::ExternalImpact],
+    db_objects_count: usize,
+) -> String {
+    let mut right_nodes: Vec<(String, String, &'static str)> = impacts
+        .iter()
+        .map(|i| {
+            let color = match i.risk.to_ascii_uppercase().as_str() {
+                "CRITICAL" | "HIGH" => "var(--bad)",
+                "MEDIUM" => "var(--warn)",
+                _ => "var(--ok)",
+            };
+            (
+                trunc_chars(&i.project, 24),
+                trunc_chars(
+                    &format!("{} · {}", if i.checked { "CHECKED" } else { "UNCHECKED" }, i.risk),
+                    24,
+                ),
+                color,
+            )
+        })
+        .collect();
+    if db_objects_count > 0 {
+        right_nodes.push((
+            "Live Database".to_string(),
+            format!("{db_objects_count} object(s) matched"),
+            "var(--accent)",
+        ));
+    }
+    if right_nodes.is_empty() {
+        return String::new();
+    }
+
+    let node_h: usize = 48;
+    let gap_y: usize = 12;
+    let pad: usize = 12;
+    let total_h = pad * 2 + right_nodes.len() * node_h + right_nodes.len().saturating_sub(1) * gap_y;
+    let total_w: usize = 640;
+    let left_x: usize = 14;
+    let left_w: usize = 190;
+    let left_y = (total_h - 56) / 2;
+    let right_x: usize = 390;
+    let right_w: usize = 230;
+    let cy_left = left_y + 28;
+
+    let mut s = String::with_capacity(1024);
+    let _ = write!(
+        s,
+        r#"<svg class="workflow-svg" viewBox="0 0 {total_w} {total_h}" width="{total_w}" height="{total_h}" role="img" aria-label="System coupling diagram">"#
+    );
+    let _ = write!(
+        s,
+        r#"<rect x="{left_x}" y="{left_y}" width="{left_w}" height="56" rx="10" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.5"/>"#,
+    );
+    let _ = write!(
+        s,
+        r#"<text x="{}" y="{}" font-size="10" font-weight="700" fill="var(--accent-text)">PRIMARY PROJECT</text>"#,
+        left_x + 12,
+        left_y + 21
+    );
+    let _ = write!(
+        s,
+        r#"<text x="{}" y="{}" font-size="12.5" font-weight="700" fill="var(--text)">{}</text>"#,
+        left_x + 12,
+        left_y + 40,
+        escape_html(&trunc_chars(primary_name, 22))
+    );
+
+    for (idx, (label, sub, stroke)) in right_nodes.iter().enumerate() {
+        let y = pad + idx * (node_h + gap_y);
+        let cy_right = y + node_h / 2;
+        let _ = write!(
+            s,
+            r#"<path d="M {},{} C {},{} {},{} {},{}" fill="none" stroke="{stroke}" stroke-width="1.75"/>"#,
+            left_x + left_w,
+            cy_left,
+            left_x + left_w + 80,
+            cy_left,
+            right_x - 80,
+            cy_right,
+            right_x,
+            cy_right
+        );
+        let _ = write!(
+            s,
+            r#"<rect x="{right_x}" y="{y}" width="{right_w}" height="{node_h}" rx="10" fill="var(--bg)" stroke="{stroke}" stroke-width="1.5"/>"#,
+        );
+        let _ = write!(
+            s,
+            r#"<text x="{}" y="{}" font-size="12" font-weight="700" fill="var(--text)">{}</text>"#,
+            right_x + 12,
+            y + 20,
+            escape_html(label)
+        );
+        let _ = write!(
+            s,
+            r#"<text x="{}" y="{}" font-size="10" fill="var(--text-muted)">{}</text>"#,
+            right_x + 12,
+            y + 36,
+            escape_html(sub)
+        );
+    }
+
+    s.push_str("</svg>");
+    s
 }
 
 fn trunc_chars(s: &str, max: usize) -> String {

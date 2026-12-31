@@ -305,10 +305,162 @@ pub enum Commands {
         dir: Option<PathBuf>,
     },
 
+    /// Atomically update structured sections inside dossier.json (safe for agents & subagents)
+    Record {
+        #[command(subcommand)]
+        action: RecordAction,
+    },
+
+    /// Run CI/PR verification gate and emit a Markdown PR summary comment
+    Ci {
+        #[command(subcommand)]
+        action: CiAction,
+    },
+
     /// Lifecycle hook gate handlers (stdin/stdout JSON protocol; always exits 0)
     Gate {
         #[command(subcommand)]
         hook: GateCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RecordAction {
+    /// Update problem summary, description, acceptance criteria, or risk level
+    Problem {
+        #[arg(long)]
+        summary: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long = "ac")]
+        acceptance_criteria: Vec<String>,
+        #[arg(long)]
+        risk: Option<String>,
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Append (or replace starter placeholder) workflow step
+    Step {
+        #[arg(long)]
+        layer: String,
+        #[arg(long)]
+        component: String,
+        #[arg(long)]
+        location: String,
+        #[arg(long, default_value = "")]
+        inputs: String,
+        #[arg(long, default_value = "")]
+        defaults: String,
+        #[arg(long, default_value = "")]
+        outputs: String,
+        #[arg(long)]
+        order: Option<usize>,
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Update diagnostic root cause, proof, and optionally append an evidence excerpt
+    Diagnostic {
+        #[arg(long)]
+        root_cause: Option<String>,
+        #[arg(long)]
+        proof: Option<String>,
+        #[arg(long)]
+        evidence_title: Option<String>,
+        #[arg(long, default_value = "trace")]
+        evidence_kind: String,
+        #[arg(long, default_value = "")]
+        evidence_location: String,
+        #[arg(long, default_value = "")]
+        evidence_content: String,
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Upsert an external project impact assessment (by project name)
+    Impact {
+        #[arg(long)]
+        project: String,
+        #[arg(long, default_value = "")]
+        coupling: String,
+        #[arg(long, default_value = "LOW")]
+        risk: String,
+        #[arg(long)]
+        analysis: String,
+        #[arg(long = "ref")]
+        references: Vec<String>,
+        #[arg(long, default_value = "None")]
+        action: String,
+        #[arg(long, default_value_t = true)]
+        checked: bool,
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Upsert an edge case / business invariant (by id)
+    EdgeCase {
+        #[arg(long)]
+        id: String,
+        #[arg(long, default_value = "defaults")]
+        category: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "MEDIUM")]
+        severity: String,
+        #[arg(long)]
+        scenario: String,
+        #[arg(long)]
+        mitigation: String,
+        #[arg(long, default_value = "needs_human_check")]
+        status: String,
+        #[arg(long, default_value = "")]
+        resolution: String,
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Update proposed fix strategy, planned files, rollback plan, or stage
+    Fix {
+        #[arg(long)]
+        strategy: Option<String>,
+        #[arg(long = "file")]
+        files: Vec<String>,
+        #[arg(long)]
+        rollback: Option<String>,
+        #[arg(long)]
+        stage: Option<String>,
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CiAction {
+    /// Validate final dossier, verification status, HTML report, and optional approval for CI/PRs
+    Check {
+        /// Run ID (defaults to active run)
+        #[arg(long)]
+        run: Option<String>,
+        /// Base git ref to diff against (e.g. origin/main)
+        #[arg(long)]
+        base: Option<String>,
+        /// Fail if approval.json is missing or stale
+        #[arg(long)]
+        require_approval: bool,
+        /// Optional path to write Markdown PR summary comment
+        #[arg(long)]
+        pr_comment: Option<PathBuf>,
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
 }
 

@@ -3,14 +3,17 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use jujilin::cli::{Cli, Commands, DbAction, GateCommand, ScopeAction, SnapshotAction, Stage};
+use jujilin::cli::{
+    CiAction, Cli, Commands, DbAction, GateCommand, RecordAction, ScopeAction, SnapshotAction,
+    Stage,
+};
 use jujilin::config::{CONFIG_FILENAME, DatabaseConfig, JujilinConfig, find_project_root};
 use jujilin::state::{
-    Approval, Dossier, ExternalImpact, ExternalProjectEntry, RenderMeta, Scope, compute_run_hash,
-    resolve_external_spec,
+    Approval, Dossier, EdgeCase, EvidenceItem, ExternalImpact, ExternalProjectEntry, RenderMeta,
+    Scope, WorkflowStep, compute_run_hash, resolve_external_spec,
 };
 use jujilin::{
-    branding, brief, db, diff, doctor, gate, portal, renderer, scanner, schema, setup, state,
+    branding, brief, ci, db, diff, doctor, gate, portal, renderer, scanner, schema, setup, state,
     verify,
 };
 
@@ -960,6 +963,261 @@ fn run(cli: Cli) -> Result<()> {
             println!("Opened {}", opened.display());
             Ok(())
         }
+
+        Commands::Record { action } => match action {
+            RecordAction::Problem {
+                summary,
+                description,
+                acceptance_criteria,
+                risk,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let mut dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+                if let Some(s) = summary {
+                    dossier.problem.summary = s;
+                }
+                if let Some(d) = description {
+                    dossier.problem.description = d;
+                }
+                if !acceptance_criteria.is_empty() {
+                    dossier.problem.acceptance_criteria = acceptance_criteria;
+                }
+                if let Some(r) = risk {
+                    dossier.risk_level = r.to_ascii_uppercase();
+                }
+                state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+                let hash = compute_run_hash(&scope, &dossier)?;
+                println!("Updated problem in run '{run_id}' (sha: {})", &hash[..12]);
+                Ok(())
+            }
+            RecordAction::Step {
+                layer,
+                component,
+                location,
+                inputs,
+                defaults,
+                outputs,
+                order,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let mut dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+                // Replace starter TODO placeholder step on first real record.
+                dossier
+                    .workflow_map
+                    .steps
+                    .retain(|s| !s.component.trim().starts_with("TODO:"));
+                let ord = order.unwrap_or(dossier.workflow_map.steps.len() + 1);
+                dossier.workflow_map.steps.push(WorkflowStep {
+                    order: ord,
+                    layer,
+                    component,
+                    location,
+                    inputs,
+                    defaults_and_transforms: defaults,
+                    outputs_and_side_effects: outputs,
+                });
+                state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+                let hash = compute_run_hash(&scope, &dossier)?;
+                println!(
+                    "Recorded workflow step #{ord} in run '{run_id}' (sha: {})",
+                    &hash[..12]
+                );
+                Ok(())
+            }
+            RecordAction::Diagnostic {
+                root_cause,
+                proof,
+                evidence_title,
+                evidence_kind,
+                evidence_location,
+                evidence_content,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let mut dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+                if let Some(rc) = root_cause {
+                    dossier.diagnostic.root_cause = rc;
+                }
+                if let Some(p) = proof {
+                    dossier.diagnostic.current_behavior_proof = p;
+                }
+                if let Some(title) = evidence_title {
+                    dossier.diagnostic.evidence.push(EvidenceItem {
+                        title,
+                        kind: evidence_kind,
+                        location: evidence_location,
+                        content: evidence_content,
+                    });
+                }
+                state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+                let hash = compute_run_hash(&scope, &dossier)?;
+                println!("Updated diagnostic in run '{run_id}' (sha: {})", &hash[..12]);
+                Ok(())
+            }
+            RecordAction::Impact {
+                project,
+                coupling,
+                risk,
+                analysis,
+                references,
+                action,
+                checked,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let mut dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+                let entry = ExternalImpact {
+                    project: project.clone(),
+                    checked,
+                    coupling,
+                    risk: risk.to_ascii_uppercase(),
+                    analysis,
+                    references,
+                    action_required: action,
+                };
+                if let Some(existing) = dossier
+                    .external_impacts
+                    .iter_mut()
+                    .find(|i| i.project == project)
+                {
+                    *existing = entry;
+                } else {
+                    dossier.external_impacts.push(entry);
+                }
+                state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+                let hash = compute_run_hash(&scope, &dossier)?;
+                println!(
+                    "Recorded impact for '{project}' in run '{run_id}' (sha: {})",
+                    &hash[..12]
+                );
+                Ok(())
+            }
+            RecordAction::EdgeCase {
+                id,
+                category,
+                title,
+                severity,
+                scenario,
+                mitigation,
+                status,
+                resolution,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let mut dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+                dossier
+                    .edge_cases
+                    .retain(|e| !e.title.trim().starts_with("TODO:"));
+                let entry = EdgeCase {
+                    id: id.clone(),
+                    category,
+                    title,
+                    severity: severity.to_ascii_uppercase(),
+                    scenario,
+                    mitigation,
+                    status,
+                    resolution_note: resolution,
+                };
+                if let Some(existing) = dossier.edge_cases.iter_mut().find(|e| e.id == id) {
+                    *existing = entry;
+                } else {
+                    dossier.edge_cases.push(entry);
+                }
+                state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+                let hash = compute_run_hash(&scope, &dossier)?;
+                println!(
+                    "Recorded edge case '{id}' in run '{run_id}' (sha: {})",
+                    &hash[..12]
+                );
+                Ok(())
+            }
+            RecordAction::Fix {
+                strategy,
+                files,
+                rollback,
+                stage,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let run_dir = state::run_dir(&root, &run_id);
+                let scope: Scope = state::read_json(&run_dir.join("scope.json"))?;
+                let mut dossier: Dossier = state::read_json(&run_dir.join("dossier.json"))?;
+                if let Some(s) = strategy {
+                    dossier.proposed_fix.strategy = s;
+                }
+                for f in files {
+                    if !dossier.proposed_fix.files_to_modify.contains(&f) {
+                        dossier.proposed_fix.files_to_modify.push(f);
+                    }
+                }
+                if let Some(r) = rollback {
+                    dossier.proposed_fix.rollback_plan = r;
+                }
+                if let Some(st) = stage {
+                    dossier.stage = st;
+                }
+                state::write_json(&run_dir.join("dossier.json"), &dossier)?;
+                let hash = compute_run_hash(&scope, &dossier)?;
+                println!("Updated fix plan in run '{run_id}' (sha: {})", &hash[..12]);
+                Ok(())
+            }
+        },
+
+        Commands::Ci { action } => match action {
+            CiAction::Check {
+                run,
+                base,
+                require_approval,
+                pr_comment,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
+                let rep = ci::run_ci_check(
+                    &root,
+                    &config,
+                    run.as_deref(),
+                    base.as_deref(),
+                    require_approval,
+                );
+                let md = rep.to_markdown();
+                if let Some(p) = pr_comment {
+                    if let Some(parent) = p.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::write(&p, &md)?;
+                }
+                print!("{md}");
+                if !rep.passed {
+                    bail!("CI verification check failed ({} issue(s))", rep.errors.len());
+                }
+                Ok(())
+            }
+        },
 
         Commands::Gate { .. } => unreachable!("handled in main"),
     }

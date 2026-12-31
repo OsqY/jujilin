@@ -279,7 +279,7 @@
     });
   });
 
-  // ---------- Diff Collapse Toggles ----------
+  // ---------- Diff Collapse Toggles & Toolbar ----------
   document.querySelectorAll('[data-diff-toggle]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = btn.closest('.diff-file');
@@ -287,9 +287,60 @@
     });
   });
 
-  // ---------- Copy Approval Command ----------
+  const diffFilter = document.getElementById('diff-filter');
+  if (diffFilter) {
+    diffFilter.addEventListener('input', () => {
+      const q = diffFilter.value.trim().toLowerCase();
+      document.querySelectorAll('[data-diff-file]').forEach((card) => {
+        const p = card.getAttribute('data-diff-path') || '';
+        card.style.display = !q || p.includes(q) ? '' : 'none';
+      });
+    });
+  }
+
+  const diffModeBtn = document.getElementById('diff-mode-toggle');
+  if (diffModeBtn) {
+    const syncDiffMode = () => {
+      diffModeBtn.textContent = root.getAttribute('data-diff-mode') === 'split' ? 'Unified View' : 'Split View';
+    };
+    syncDiffMode();
+    diffModeBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-diff-mode') === 'split' ? 'unified' : 'split';
+      root.setAttribute('data-diff-mode', next);
+      syncDiffMode();
+    });
+  }
+
+  const expandAllBtn = document.getElementById('diff-expand-all');
+  if (expandAllBtn) {
+    expandAllBtn.addEventListener('click', () => {
+      document.querySelectorAll('[data-diff-file]').forEach((c) => c.classList.remove('collapsed'));
+    });
+  }
+
+  const collapseAllBtn = document.getElementById('diff-collapse-all');
+  if (collapseAllBtn) {
+    collapseAllBtn.addEventListener('click', () => {
+      document.querySelectorAll('[data-diff-file]').forEach((c) => c.classList.add('collapsed'));
+    });
+  }
+
+  // ---------- Live Sign-Off Note & Copy Approval Command ----------
   const copyBtn = document.getElementById('copy-approve');
   const cmdEl = document.getElementById('approve-cmd-text');
+  const noteInput = document.getElementById('approve-note');
+  if (noteInput && cmdEl) {
+    const base = cmdEl.getAttribute('data-base-cmd') || cmdEl.textContent.trim();
+    noteInput.addEventListener('input', () => {
+      const raw = noteInput.value.trim();
+      if (!raw) {
+        cmdEl.textContent = base;
+      } else {
+        const escaped = raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        cmdEl.textContent = base + ' --note "' + escaped + '"';
+      }
+    });
+  }
   if (copyBtn && cmdEl) {
     copyBtn.addEventListener('click', async () => {
       const text = cmdEl.textContent.trim();

@@ -7,12 +7,11 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::analyzers::{AnalyzerSet, ContractFinding, SqlFinding};
-use crate::callgraph::{self, CallEdge, ScannedFile};
+use crate::callgraph::{CallEdge, CallGraphBuilder};
 use crate::state::Scope;
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024; // 2 MB
 const MAX_STRUCTURAL_TOTAL: usize = 300;
-const MAX_CALLGRAPH_FILES: usize = 400;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BlastRadiusReport {
@@ -65,8 +64,50 @@ fn is_probably_binary(bytes: &[u8]) -> bool {
     bytes[..check_len].contains(&0)
 }
 
+fn walk_repo_files(repo_root: &Path, mut visit: impl FnMut(&str, &str)) {
+    let walker = WalkBuilder::new(repo_root)
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(false)
+        .git_exclude(true)
+        .filter_entry(|entry| {
+            if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                !should_skip_dir(entry.path())
+            } else {
+                true
+            }
+        })
+        .build();
+
+    for entry in walker {
+        let Ok(entry) = entry else { continue };
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(meta) = entry.metadata()
+            && meta.len() > MAX_FILE_BYTES
+        {
+            continue;
+        }
+        let Ok(bytes) = fs::read(path) else { continue };
+        if is_probably_binary(&bytes) {
+            continue;
+        }
+        let Ok(content) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        let rel_path = path
+            .strip_prefix(repo_root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        visit(&rel_path, content);
+    }
+}
+
 /// Scan primary repository and every external project listed in `scope`.
-/// Collects symbol matches, multi-line SQL/stored-proc & contract findings, and 1-hop/2-hop call graph edges.
+/// Streaming two-pass design: no file-count cap and minimal memory footprint even on huge monoliths.
 pub fn scan_scope(
     scope: &Scope,
     symbols: &[String],
@@ -98,10 +139,11 @@ pub fn scan_scope(
         contract_findings: Vec::new(),
         call_graph: Vec::new(),
     };
-    let mut cg_files: Vec<ScannedFile> = Vec::new();
+    let mut cg_builder = CallGraphBuilder::new(symbols);
 
-    for (repo_name, repo_path_str) in targets {
-        let repo_root = Path::new(&repo_path_str);
+    // Pass 1: symbol matches + sliding-window SQL/contract analysis + 1-hop call-graph defs.
+    for (repo_name, repo_path_str) in &targets {
+        let repo_root = Path::new(repo_path_str);
         if !repo_root.exists() {
             report
                 .warnings
@@ -110,66 +152,17 @@ pub fn scan_scope(
         }
         report.repos_scanned += 1;
 
-        let walker = WalkBuilder::new(repo_root)
-            .hidden(false)
-            .git_ignore(true)
-            .git_global(false)
-            .git_exclude(true)
-            .filter_entry(|entry| {
-                if entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                    !should_skip_dir(entry.path())
-                } else {
-                    true
-                }
-            })
-            .build();
+        walk_repo_files(repo_root, |rel_path, content| {
+            cg_builder.feed_pass1(repo_name, rel_path, content);
 
-        for entry in walker {
-            if report.total_matches >= max_total {
-                report.truncated = true;
-                break;
-            }
-            let Ok(entry) = entry else { continue };
-            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-                continue;
-            }
-            let path = entry.path();
-            if let Ok(meta) = entry.metadata()
-                && meta.len() > MAX_FILE_BYTES
-            {
-                continue;
-            }
-            let Ok(bytes) = fs::read(path) else { continue };
-            if is_probably_binary(&bytes) {
-                continue;
-            }
-            let Ok(content) = std::str::from_utf8(&bytes) else {
-                continue;
-            };
-
-            let rel_path = path
-                .strip_prefix(repo_root)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .replace('\\', "/");
-
-            if cg_files.len() < MAX_CALLGRAPH_FILES {
-                cg_files.push(ScannedFile {
-                    repo: repo_name.clone(),
-                    path: rel_path.clone(),
-                    content: content.to_string(),
-                });
-            }
-
-            // Sliding-window SQL/stored-proc & contract analysis.
             if report.sql_findings.len() < MAX_STRUCTURAL_TOTAL
                 || report.contract_findings.len() < MAX_STRUCTURAL_TOTAL
             {
                 let mut sql_tmp = Vec::new();
                 let mut contract_tmp = Vec::new();
                 analyzers.analyze_file(
-                    &repo_name,
-                    &rel_path,
+                    repo_name,
+                    rel_path,
                     content,
                     &mut sql_tmp,
                     &mut contract_tmp,
@@ -186,14 +179,17 @@ pub fn scan_scope(
                 }
             }
 
+            if report.total_matches >= max_total {
+                report.truncated = true;
+                return;
+            }
             let mut file_hits = 0usize;
             for (idx, line) in content.lines().enumerate() {
                 if file_hits >= max_per_file || report.total_matches >= max_total {
                     if report.total_matches >= max_total {
                         report.truncated = true;
-                        break;
                     }
-                    continue;
+                    break;
                 }
                 let line_num = idx + 1;
                 for (sym, re) in &compiled {
@@ -201,7 +197,7 @@ pub fn scan_scope(
                         let snippet: String = line.trim().chars().take(200).collect();
                         report.matches.push(ScanMatch {
                             repo: repo_name.clone(),
-                            path: rel_path.clone(),
+                            path: rel_path.to_string(),
                             line: line_num,
                             symbol: sym.clone(),
                             snippet,
@@ -212,9 +208,28 @@ pub fn scan_scope(
                     }
                 }
             }
-        }
+        });
     }
 
-    report.call_graph = callgraph::build_call_graph(&cg_files, symbols);
+    // Pass 2: streaming walk across all repos for 2-hop callers (zero RAM retention of file contents).
+    if cg_builder.has_one_hop_symbols() && !cg_builder.is_full() {
+        let mut pass2 = cg_builder.into_pass2();
+        for (repo_name, repo_path_str) in &targets {
+            if pass2.is_full() {
+                break;
+            }
+            let repo_root = Path::new(repo_path_str);
+            if !repo_root.exists() {
+                continue;
+            }
+            walk_repo_files(repo_root, |rel_path, content| {
+                pass2.feed_file(repo_name, rel_path, content);
+            });
+        }
+        report.call_graph = pass2.finish();
+    } else {
+        report.call_graph = cg_builder.finish();
+    }
+
     Ok(report)
 }

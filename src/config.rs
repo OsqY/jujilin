@@ -16,6 +16,10 @@ pub struct JujilinConfig {
     #[serde(default)]
     pub strict_gate: bool,
 
+    /// When true, approved PreToolUse edits are restricted strictly to `dossier.proposed_fix.files_to_modify`.
+    #[serde(default)]
+    pub enforce_planned_files: bool,
+
     /// Optional branding for generated HTML verification reports.
     #[serde(default)]
     pub branding: Option<BrandingConfig>,

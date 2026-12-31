@@ -19,6 +19,9 @@ project:
 # When true, edits are blocked by hooks if no active jujilin run exists.
 strict_gate: false
 
+# When true, approved edits are locked strictly to `dossier.proposed_fix.files_to_modify`.
+enforce_planned_files: false
+
 # Optional HTML report branding. Omit or leave commented out for the default neutral theme.
 # branding:
 #   company_name: "Acme Corp"
@@ -150,8 +153,8 @@ Follow these steps strictly for every non-trivial bug fix or feature request:
      jujilin snapshot before --name <case> --cmd "<repro command>"
      ```
 
-3. **Populate `dossier.json`, validate, and render the pre-edit HTML book:**
-   - Fill `.jujilin/runs/<id>/dossier.json` completely (problem, workflow map, diagnostic proof, external impact matrix for every repo in `scope.json`, proposed fix, edge cases).
+3. **Populate `dossier.json` atomically with `jujilin record`, validate, and render:**
+   - Use `jujilin record problem|step|diagnostic|impact|edge-case|fix` so subagents never clobber `dossier.json`.
    - Run:
      ```bash
      jujilin validate --stage pre-edit

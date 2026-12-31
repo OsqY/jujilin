@@ -53,6 +53,14 @@ jujilin brief --all
 # Capture baseline characterization output before changing code
 jujilin snapshot before --name patch-omitted --cmd "./scripts/repro.sh"
 
+# Build & populate dossier.json atomically (safe for agents & subagents)
+jujilin record problem --description "..." --risk HIGH
+jujilin record step --layer http --component OrderController --location src/orders.rs:42
+jujilin record diagnostic --root-cause "..." --proof "..."
+jujilin record impact --project notifier --risk LOW --analysis "..."
+jujilin record edge-case --id EC-01 --title "..." --scenario "..." --mitigation "..."
+jujilin record fix --strategy "..." --file src/orders.rs
+
 # Validate & render the pre-edit HTML book, then open it in your browser
 jujilin validate --stage pre-edit
 jujilin render --stage pre-edit
@@ -70,6 +78,9 @@ jujilin validate --stage final
 jujilin render --stage final
 jujilin portal
 jujilin open --portal
+
+# CI / PR gate (emits Markdown summary comment)
+jujilin ci check --base origin/main --require-approval --pr-comment pr-comment.md
 ```
 
 ## Multi-Run & Diagnostics
@@ -107,6 +118,7 @@ You can also pass `--logo path/to/logo.png --favicon path/to/favicon.ico` direct
 - **Claude Code (`--adapter claude` or `--adapter all`, `.claude/settings.json`):** `PreToolUse` (`Edit|Write|Bash`) → `jujilin gate pre-edit`; `Stop` → `jujilin gate post-edit`.
 - Always allows edits inside `.jujilin/`, pure `jujilin ...` commands, and read-only shell commands (`git status`, `rg`, `2>&1`, `>/dev/null`).
 - Blocks source edits **and mutating shell commands** (`sed -i`, `>`, `>>`, `tee`, `rm`, `mv`, `cp`, `patch`, `git checkout/reset/apply`) until pre-edit validation passes, `01-pre-edit-review.html` is rendered for the current hash, and `approval.json` matches.
+- Optional `enforce_planned_files: true` in `jujilin.yaml` locks approved edits strictly to `dossier.proposed_fix.files_to_modify` (preventing scope creep).
 - On `Stop`, prompts continuation if tracked changes exist without a passing, diff-matched `verification.json` (when `jujilin verify` was used) and a current `02-final-verification.html`.
 
 ## License
