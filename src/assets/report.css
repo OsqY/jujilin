@@ -985,9 +985,29 @@ footer.footer {
   }
 }
 
+/* ---------- Focus Accessibility ---------- */
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 /* ---------- Print ---------- */
 
 @media print {
+  :root,
+  :root[data-theme="dark"] {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-muted: #f8fafc;
+    --text: #0f172a;
+    --text-muted: #475569;
+    --border: #cbd5e1;
+  }
   .sidebar, .sidebar-backdrop, .chapter-pager, .btn, .filter-bar, .code-copy-btn {
     display: none !important;
   }

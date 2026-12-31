@@ -1,5 +1,6 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,29 @@ pub struct PreToolUseInput {
     pub workspace_paths: Vec<String>,
     #[serde(default)]
     pub tool_call: Option<ToolCallPayload>,
+    /// Claude Code native `PreToolUse` payload field.
+    #[serde(default, alias = "tool_name")]
+    pub tool_name: Option<String>,
+    /// Claude Code native `PreToolUse` payload field.
+    #[serde(default, alias = "tool_input")]
+    pub tool_input: Option<serde_json::Value>,
+}
+
+impl PreToolUseInput {
+    fn effective_tool_call(&self) -> Option<(&str, &serde_json::Value)> {
+        static EMPTY_OBJ: OnceLock<serde_json::Value> = OnceLock::new();
+        if let Some(tc) = self.tool_call.as_ref() {
+            return Some((tc.name.as_str(), &tc.args));
+        }
+        if let Some(name) = self.tool_name.as_deref() {
+            let args = self
+                .tool_input
+                .as_ref()
+                .unwrap_or_else(|| EMPTY_OBJ.get_or_init(|| serde_json::json!({})));
+            return Some((name, args));
+        }
+        None
+    }
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -38,7 +62,7 @@ pub struct StopHookInput {
     pub cwd: Option<String>,
     #[serde(default)]
     pub workspace_paths: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "stop_hook_active")]
     pub continuation_active: bool,
     #[serde(default)]
     pub termination_reason: String,
@@ -107,8 +131,10 @@ pub fn classify_shell_command(cmd: &str) -> ShellSafety {
     }
 
     // Strip harmless redirections so `2>&1`, `>/dev/null`, and Windows `>NUL` never trigger false positives.
-    let safe_redir_re =
-        Regex::new(r"(?i)(?:\d*>&\d+|>>?\s*(?:/dev/null|NUL)\b)").expect("valid safe_redir_re");
+    static SAFE_REDIR_RE: OnceLock<Regex> = OnceLock::new();
+    let safe_redir_re = SAFE_REDIR_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\d*>&\d+|>>?\s*(?:/dev/null|NUL)\b)").expect("valid safe_redir_re")
+    });
     let cleaned = safe_redir_re.replace_all(trimmed, " ").to_string();
 
     // Allow pure `jujilin` invocations if no mutating redirection remains.
@@ -121,7 +147,8 @@ pub fn classify_shell_command(cmd: &str) -> ShellSafety {
     }
 
     // Check output redirection (`>` or `>>`) targeting something outside `.jujilin/`.
-    let redir_re = Regex::new(r">>\s*(\S+)|>\s*(\S+)").expect("valid redir_re");
+    static REDIR_RE: OnceLock<Regex> = OnceLock::new();
+    let redir_re = REDIR_RE.get_or_init(|| Regex::new(r">>\s*(\S+)|>\s*(\S+)").expect("valid redir_re"));
     for cap in redir_re.captures_iter(&cleaned) {
         let target = cap
             .get(1)
@@ -134,7 +161,10 @@ pub fn classify_shell_command(cmd: &str) -> ShellSafety {
     }
 
     // Check `tee` targeting something outside `.jujilin/`.
-    let tee_re = Regex::new(r"(?i)\btee\s+(?:-[a-z]+\s+)*(\S+)").expect("valid tee_re");
+    static TEE_RE: OnceLock<Regex> = OnceLock::new();
+    let tee_re = TEE_RE.get_or_init(|| {
+        Regex::new(r"(?i)\btee\s+(?:-[a-z]+\s+)*(\S+)").expect("valid tee_re")
+    });
     for cap in tee_re.captures_iter(&cleaned) {
         let target = cap[1].trim_matches(|c| c == '"' || c == '\'');
         if !is_jujilin_internal_path(target) {
@@ -142,37 +172,42 @@ pub fn classify_shell_command(cmd: &str) -> ShellSafety {
         }
     }
 
-    let checks: [(&str, &str); 6] = [
-        (
-            r"(?i)\b(?:sed|perl|ruby)\s+(?:[^|;&]*\s)?-i\b",
-            "in-place file edit",
-        ),
-        (
-            r"(?i)\b(?:rm|mv|cp|chmod|chown|touch|truncate|dd|patch)\b",
-            "mutating filesystem command",
-        ),
-        (
-            r"(?i)\bgit\s+(?:apply|checkout|restore|reset|clean|rm|mv)\b",
-            "mutating git command",
-        ),
-        (
-            r#"(?i)\bpython3?\b.*open\s*\([^)]*['"][wa+]"#,
-            "inline python file write",
-        ),
-        (
-            r"(?i)\bnode\b.*(?:writeFile|appendFile)",
-            "inline node file write",
-        ),
-        (
-            r"(?i)\bcp\b|\binstall\s+-",
-            "file copy/install command",
-        ),
-    ];
+    static MUTATING_RES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    let checks = MUTATING_RES.get_or_init(|| {
+        [
+            (
+                r"(?i)\b(?:sed|perl|ruby)\s+(?:[^|;&]*\s)?-i\b",
+                "in-place file edit",
+            ),
+            (
+                r"(?i)\b(?:rm|mv|cp|chmod|chown|touch|truncate|dd|patch)\b",
+                "mutating filesystem command",
+            ),
+            (
+                r"(?i)\b(?:Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item)\b",
+                "mutating PowerShell command",
+            ),
+            (
+                r"(?i)\bgit\s+(?:apply|checkout|restore|reset|clean|rm|mv)\b",
+                "mutating git command",
+            ),
+            (
+                r#"(?i)\bpython3?\b.*open\s*\([^)]*['"][wa+]"#,
+                "inline python file write",
+            ),
+            (
+                r"(?i)\bnode\b.*(?:writeFile|appendFile)",
+                "inline node file write",
+            ),
+            (r"(?i)\bcp\b|\binstall\s+-", "file copy/install command"),
+        ]
+        .into_iter()
+        .map(|(pat, reason)| (Regex::new(pat).expect("valid mutating regex"), reason))
+        .collect()
+    });
 
-    for (pat, reason) in checks {
-        if let Ok(re) = Regex::new(pat)
-            && re.is_match(&cleaned)
-        {
+    for (re, reason) in checks {
+        if re.is_match(&cleaned) {
             return ShellSafety::Mutating(reason);
         }
     }
@@ -199,6 +234,10 @@ fn extract_target_path(args: &serde_json::Value) -> Option<String> {
 
 fn is_jujilin_internal_path(target: &str) -> bool {
     let normalized = target.replace('\\', "/");
+    // Reject parent-traversal segments like `.jujilin/../src/app.rs` so they cannot bypass the gate.
+    if normalized.split('/').any(|seg| seg == "..") {
+        return false;
+    }
     normalized.contains("/.jujilin/")
         || normalized.starts_with(".jujilin/")
         || normalized.ends_with("/.jujilin")
@@ -234,9 +273,9 @@ fn normalize_rel_path(root: &Path, raw: &str) -> String {
 pub fn evaluate_pre_edit(input: &PreToolUseInput) -> HookDecision {
     let mut shell_reason: Option<&'static str> = None;
     let mut edit_target: Option<String> = None;
-    if let Some(tc) = input.tool_call.as_ref() {
-        if is_shell_tool(&tc.name) {
-            if let Some(cmd) = extract_shell_command(&tc.args) {
+    if let Some((tc_name, tc_args)) = input.effective_tool_call() {
+        if is_shell_tool(tc_name) {
+            if let Some(cmd) = extract_shell_command(tc_args) {
                 match classify_shell_command(&cmd) {
                     ShellSafety::Safe => return HookDecision::allow(),
                     ShellSafety::Mutating(why) => shell_reason = Some(why),
@@ -245,7 +284,7 @@ pub fn evaluate_pre_edit(input: &PreToolUseInput) -> HookDecision {
                 return HookDecision::allow();
             }
         } else {
-            let target = extract_target_path(&tc.args);
+            let target = extract_target_path(tc_args);
             // Never deadlock the agent from writing dossier.json or state inside .jujilin/.
             if let Some(ref p) = target
                 && is_jujilin_internal_path(p)
@@ -476,5 +515,48 @@ mod tests {
             classify_shell_command("git checkout -- src/app.rs"),
             ShellSafety::Mutating(_)
         ));
+        assert!(matches!(
+            classify_shell_command(r#"Set-Content src/app.rs "x""#),
+            ShellSafety::Mutating(_)
+        ));
+        assert!(matches!(
+            classify_shell_command("Remove-Item src/app.rs"),
+            ShellSafety::Mutating(_)
+        ));
+    }
+
+    #[test]
+    fn rejects_parent_traversal_from_jujilin_internal_allowlist() {
+        assert!(is_jujilin_internal_path(".jujilin/runs/t1/dossier.json"));
+        assert!(is_jujilin_internal_path("/repo/.jujilin/active_run"));
+        assert!(!is_jujilin_internal_path(".jujilin/../src/app.rs"));
+        assert!(!is_jujilin_internal_path("/repo/.jujilin/../../etc/passwd"));
+    }
+
+    #[test]
+    fn supports_claude_code_native_hook_payloads() {
+        let edit_internal: PreToolUseInput = serde_json::from_str(
+            r#"{"tool_name":"Edit","tool_input":{"file_path":".jujilin/runs/t1/dossier.json"}}"#,
+        )
+        .unwrap();
+        assert_eq!(evaluate_pre_edit(&edit_internal), HookDecision::allow());
+
+        let bash_mut: PreToolUseInput = serde_json::from_str(
+            r#"{"tool_name":"Bash","tool_input":{"command":"sed -i 's/a/b/' src/app.rs"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            classify_shell_command(
+                extract_shell_command(bash_mut.effective_tool_call().unwrap().1)
+                    .unwrap()
+                    .as_str()
+            ),
+            ShellSafety::Mutating(_)
+        ));
+
+        let stop_active: StopHookInput =
+            serde_json::from_str(r#"{"stop_hook_active":true}"#).unwrap();
+        assert!(stop_active.continuation_active);
+        assert_eq!(evaluate_post_edit(&stop_active), HookDecision::allow());
     }
 }

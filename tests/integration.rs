@@ -276,6 +276,7 @@ fn hook_gate_enforces_pre_edit_and_post_edit_lifecycle() {
             name: "edit_file".to_string(),
             args: serde_json::json!({ "Path": root.join("app.rs").to_string_lossy() }),
         }),
+        ..Default::default()
     };
     let edit_dossier = PreToolUseInput {
         cwd: Some(root.to_string_lossy().to_string()),
@@ -284,6 +285,7 @@ fn hook_gate_enforces_pre_edit_and_post_edit_lifecycle() {
             name: "edit_file".to_string(),
             args: serde_json::json!({ "Path": run_dir.join("dossier.json").to_string_lossy() }),
         }),
+        ..Default::default()
     };
 
     // 1. Source edit denied while dossier incomplete; dossier edit allowed!
@@ -685,6 +687,7 @@ fn v2_shell_gate_live_sqlite_callgraph_and_portal() {
             name: "run_command".to_string(),
             args: serde_json::json!({ "CommandLine": "sed -i 's/a/b/' src/orders.rs" }),
         }),
+        ..Default::default()
     };
     let readonly_shell = PreToolUseInput {
         cwd: Some(root.to_string_lossy().to_string()),
@@ -693,6 +696,7 @@ fn v2_shell_gate_live_sqlite_callgraph_and_portal() {
             name: "run_command".to_string(),
             args: serde_json::json!({ "CommandLine": "git status && rg discount_rate src/ 2>&1" }),
         }),
+        ..Default::default()
     };
     assert_eq!(evaluate_pre_edit(&mutating_shell).decision, "deny");
     assert_eq!(evaluate_pre_edit(&readonly_shell).decision, "allow");
@@ -823,6 +827,7 @@ fn v02_scope_lock_record_cli_ci_check_and_book_upgrades() {
             name: "edit_file".to_string(),
             args: serde_json::json!({ "Path": root.join("src/allowed.rs").to_string_lossy() }),
         }),
+        ..Default::default()
     };
     let edit_other = PreToolUseInput {
         cwd: Some(root.to_string_lossy().to_string()),
@@ -831,6 +836,7 @@ fn v02_scope_lock_record_cli_ci_check_and_book_upgrades() {
             name: "edit_file".to_string(),
             args: serde_json::json!({ "Path": root.join("src/other.rs").to_string_lossy() }),
         }),
+        ..Default::default()
     };
     assert_eq!(evaluate_pre_edit(&edit_allowed).decision, "allow");
     assert_eq!(evaluate_pre_edit(&edit_other).decision, "deny");
