@@ -257,6 +257,22 @@ pub fn run_doctor(root: &Path) -> Vec<DoctorCheck> {
         }
     }
 
+    // 5a2. Cached CLI binary update check (zero network)
+    let updates_cfg = config.as_ref().map(|c| &c.updates).cloned().unwrap_or_default();
+    if let Some(notice) = crate::updater::cached_update_notice(&updates_cfg) {
+        checks.push(DoctorCheck {
+            name: "cli_version".to_string(),
+            status: CheckStatus::Warn,
+            detail: notice,
+        });
+    } else {
+        checks.push(DoctorCheck {
+            name: "cli_version".to_string(),
+            status: CheckStatus::Ok,
+            detail: format!("jujilin v{}", env!("CARGO_PKG_VERSION")),
+        });
+    }
+
     // 5b. Optional configured database CLIs / env vars
     if let Some(cfg) = config.as_ref()
         && !cfg.databases.is_empty()

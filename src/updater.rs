@@ -1,12 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::{CONFIG_FILENAME, JujilinConfig};
+use crate::config::{CONFIG_FILENAME, JujilinConfig, UpdatesConfig};
 use crate::git_policy;
 use crate::setup;
 use crate::state;
@@ -421,6 +423,141 @@ fn download_url_to_file(url: &str, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CachedReleaseCheck {
+    pub checked_at_unix: u64,
+    pub latest_version: String,
+    pub release_url: String,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn env_is_truthy(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+pub fn update_check_disabled(cfg: &UpdatesConfig) -> bool {
+    !cfg.auto_check || env_is_truthy("JUJILIN_NO_UPDATE_CHECK") || env_is_truthy("CI")
+}
+
+pub fn update_cache_path() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("JUJILIN_UPDATE_CACHE")
+        && !explicit.trim().is_empty()
+    {
+        return Some(PathBuf::from(explicit));
+    }
+    if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("jujilin").join("update-check.json"))
+    } else {
+        std::env::var_os("HOME")
+            .map(|d| PathBuf::from(d).join(".jujilin").join("update-check.json"))
+    }
+}
+
+pub fn is_cache_fresh(entry: &CachedReleaseCheck, interval_hours: u64, now_unix: u64) -> bool {
+    let max_age = interval_hours.saturating_mul(3600);
+    now_unix.saturating_sub(entry.checked_at_unix) < max_age
+}
+
+pub fn read_cached_release(path: &Path) -> Option<CachedReleaseCheck> {
+    state::read_optional_json(path).ok().flatten()
+}
+
+pub fn write_cached_release(path: &Path, entry: &CachedReleaseCheck) -> Result<()> {
+    state::write_json(path, entry)
+}
+
+pub fn release_from_cache_path(path: &Path) -> Option<ReleaseCheck> {
+    let cached = read_cached_release(path)?;
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let update_available = is_newer_version(&cached.latest_version, &current);
+    Some(ReleaseCheck {
+        current_version: current,
+        latest_version: cached.latest_version,
+        update_available,
+        release_url: cached.release_url,
+    })
+}
+
+pub fn check_latest_release_cached(cfg: &UpdatesConfig, force_refresh: bool) -> Option<ReleaseCheck> {
+    if !force_refresh && update_check_disabled(cfg) {
+        return None;
+    }
+
+    let cache_path = update_cache_path();
+    let now = now_unix_secs();
+    if !force_refresh
+        && let Some(ref p) = cache_path
+        && let Some(cached) = read_cached_release(p)
+        && is_cache_fresh(&cached, cfg.check_interval_hours, now)
+    {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let update_available = is_newer_version(&cached.latest_version, &current);
+        return Some(ReleaseCheck {
+            current_version: current,
+            latest_version: cached.latest_version,
+            update_available,
+            release_url: cached.release_url,
+        });
+    }
+
+    let fresh = check_latest_release().ok()?;
+    if let Some(ref p) = cache_path {
+        let _ = write_cached_release(
+            p,
+            &CachedReleaseCheck {
+                checked_at_unix: now,
+                latest_version: fresh.latest_version.clone(),
+                release_url: fresh.release_url.clone(),
+            },
+        );
+    }
+    Some(fresh)
+}
+
+/// Spawn a non-blocking background update check for interactive TUI sessions.
+pub fn spawn_background_update_check(cfg: &UpdatesConfig) -> Option<Receiver<ReleaseCheck>> {
+    if update_check_disabled(cfg) {
+        return None;
+    }
+    let cfg_clone = cfg.clone();
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("jujilin-update-check".to_string())
+        .spawn(move || {
+            if let Some(rc) = check_latest_release_cached(&cfg_clone, false) {
+                let _ = tx.send(rc);
+            }
+        })
+        .ok()?;
+    Some(rx)
+}
+
+/// Return a zero-network notice if the local cache already knows a newer version is available.
+pub fn cached_update_notice(cfg: &UpdatesConfig) -> Option<String> {
+    if update_check_disabled(cfg) {
+        return None;
+    }
+    let path = update_cache_path()?;
+    let rc = release_from_cache_path(&path)?;
+    if rc.update_available {
+        Some(format!(
+            "notice: jujilin {} is available (current v{}). Run `jujilin update` to upgrade.",
+            rc.latest_version, rc.current_version
+        ))
+    } else {
+        None
+    }
+}
+
 pub fn check_latest_release() -> Result<ReleaseCheck> {
     let url = format!("https://api.github.com/repos/{REPO_SLUG}/releases/latest");
     let raw = fetch_url_text(&url)?;
@@ -438,6 +575,16 @@ pub fn check_latest_release() -> Result<ReleaseCheck> {
         .to_string();
     let current = env!("CARGO_PKG_VERSION").to_string();
     let update_available = is_newer_version(&tag, &current);
+    if let Some(p) = update_cache_path() {
+        let _ = write_cached_release(
+            &p,
+            &CachedReleaseCheck {
+                checked_at_unix: now_unix_secs(),
+                latest_version: tag.clone(),
+                release_url: release_url.clone(),
+            },
+        );
+    }
     Ok(ReleaseCheck {
         current_version: current,
         latest_version: tag,

@@ -186,6 +186,7 @@ pub struct AppState {
     cmd_input: String,
     status_msg: String,
     workspace_status: WorkspaceSyncStatus,
+    available_release: Option<updater::ReleaseCheck>,
     should_quit: bool,
 }
 
@@ -207,6 +208,7 @@ impl AppState {
             cmd_input: String::new(),
             status_msg: "Ready — press ? for Vim help, : for commands, q to quit".to_string(),
             workspace_status: WorkspaceSyncStatus::default(),
+            available_release: None,
             should_quit: false,
         };
         app.reload()?;
@@ -219,6 +221,12 @@ impl AppState {
         self.config = JujilinConfig::load_optional(&self.root)?;
         self.active_run = state::read_active_run(&self.root)?;
         self.workspace_status = updater::check_workspace_status(&self.root);
+        if self.available_release.is_none()
+            && !updater::update_check_disabled(&self.config.updates)
+            && let Some(cache_path) = updater::update_cache_path()
+        {
+            self.available_release = updater::release_from_cache_path(&cache_path);
+        }
 
         let ids = state::list_runs(&self.root)?;
         let mut snapshots = Vec::with_capacity(ids.len());
@@ -369,6 +377,14 @@ impl AppState {
         &self.workspace_status
     }
 
+    pub fn available_release(&self) -> Option<&updater::ReleaseCheck> {
+        self.available_release.as_ref()
+    }
+
+    pub fn load_cached_release_from(&mut self, cache_path: &Path) {
+        self.available_release = updater::release_from_cache_path(cache_path);
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) {
         // Windows crossterm emits Press + Release events; ignore non-Press to avoid double-firing.
         if key.kind != KeyEventKind::Press {
@@ -513,6 +529,13 @@ impl AppState {
                     self.status_msg = "Workspace not configured yet (run `jujilin setup`).".to_string();
                 }
             }
+            KeyCode::Char('U') => match updater::update_binary_from_github() {
+                Ok(msg) => {
+                    self.available_release = None;
+                    self.status_msg = msg;
+                }
+                Err(e) => self.status_msg = format!("Binary update failed: {e:#}"),
+            },
             KeyCode::Char('r') => match self.reload() {
                 Ok(()) => self.status_msg = "Reloaded state from disk.".to_string(),
                 Err(e) => self.status_msg = format!("Reload failed: {e:#}"),
@@ -1084,10 +1107,23 @@ pub fn toggle_bool_yaml_key(root: &Path, key: &str) -> Result<bool> {
 
 pub fn run_tui(root: &Path) -> Result<()> {
     let mut app = AppState::new(root)?;
+    let update_rx = updater::spawn_background_update_check(&app.config.updates);
     let mut guard = TerminalGuard::enter()?;
     let mut last_refresh = Instant::now();
 
     while !app.should_quit() {
+        if let Some(rx) = &update_rx
+            && let Ok(rc) = rx.try_recv()
+        {
+            if rc.update_available {
+                app.status_msg = format!(
+                    "New version {} available (current v{}) — press U or :update-binary",
+                    rc.latest_version, rc.current_version
+                );
+            }
+            app.available_release = Some(rc);
+        }
+
         guard.terminal.draw(|f| draw_ui(f, &app))?;
 
         if event::poll(POLL_INTERVAL)?
@@ -1177,6 +1213,16 @@ fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    if let Some(rc) = app.available_release.as_ref().filter(|r| r.update_available) {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            format!(" NEW {} ", rc.latest_version),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Magenta)
                 .add_modifier(Modifier::BOLD),
         ));
     }
@@ -1688,7 +1734,7 @@ fn draw_help_overlay(f: &mut Frame) {
         Line::from("  a                  Approve selected run (with confirmation)"),
         Line::from("  o / p              Open HTML book / open archive portal"),
         Line::from("  s / v / b          Scan blast radius / verify / blind audit brief"),
-        Line::from("  u / r / q          Upgrade workspace hooks / reload / quit"),
+        Line::from("  u / U / r / q      Upgrade hooks / update CLI binary / reload / quit"),
         Line::from(""),
         Line::from("  Ex-commands: :q :use [id] :approve [note] :render [pre|final]"),
         Line::from("               :open [pre|final|portal] :scan :verify :audit"),

@@ -56,6 +56,14 @@ fn real_main() -> i32 {
     0
 }
 
+fn maybe_print_update_notice(root: &Path) {
+    if let Ok(cfg) = JujilinConfig::load_optional(root)
+        && let Some(notice) = updater::cached_update_notice(&cfg.updates)
+    {
+        eprintln!("{notice}");
+    }
+}
+
 fn resolve_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
     let base = match dir {
         Some(p) => p,
@@ -705,6 +713,7 @@ fn run(cli: Cli) -> Result<()> {
                 diff_bundle.total_additions,
                 diff_bundle.total_deletions
             );
+            maybe_print_update_notice(&root);
             Ok(())
         }
 
@@ -818,6 +827,7 @@ fn run(cli: Cli) -> Result<()> {
                     println!("HTML(fin): {p}");
                 }
             }
+            maybe_print_update_notice(&root);
             Ok(())
         }
 
@@ -834,6 +844,7 @@ fn run(cli: Cli) -> Result<()> {
             if failed > 0 {
                 bail!("{failed} doctor check(s) failed.");
             }
+            maybe_print_update_notice(&root);
             Ok(())
         }
 

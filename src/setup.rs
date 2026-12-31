@@ -41,6 +41,11 @@ routing:
     model_tier: "high"
     effort: "high"
 
+# Automatic CLI version checks (cached, non-blocking; opt out with JUJILIN_NO_UPDATE_CHECK=1).
+updates:
+  auto_check: true
+  check_interval_hours: 24
+
 # Optional HTML report branding. Omit or leave commented out for the default neutral theme.
 # branding:
 #   company_name: "Acme Corp"

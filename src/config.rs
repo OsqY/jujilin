@@ -28,6 +28,10 @@ pub struct JujilinConfig {
     #[serde(default)]
     pub routing: RoutingConfig,
 
+    /// Automatic GitHub Releases update-check settings.
+    #[serde(default)]
+    pub updates: UpdatesConfig,
+
     /// Optional branding for generated HTML verification reports.
     #[serde(default)]
     pub branding: Option<BrandingConfig>,
@@ -162,6 +166,33 @@ impl Default for RoutingConfig {
             no_context_discovery: default_high_tier(),
             scoped_subtask: default_low_tier(),
             complex_synthesis: default_medium_tier(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdatesConfig {
+    /// Automatically check GitHub Releases in the background (cached, non-blocking).
+    #[serde(default = "default_true")]
+    pub auto_check: bool,
+    /// Minimum hours between background update checks.
+    #[serde(default = "default_check_interval_hours")]
+    pub check_interval_hours: u64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_check_interval_hours() -> u64 {
+    24
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            check_interval_hours: 24,
         }
     }
 }

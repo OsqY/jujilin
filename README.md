@@ -238,7 +238,7 @@ Ex-commands: `:q`/`:quit`, `:use [id]`, `:approve [note]`, `:render [pre|final]`
 
 | Command | Purpose |
 | :--- | :--- |
-| `jujilin update [--check] [--workspace-only] [--binary-only] [--force-docs]` | Non-destructively upgrade workspace hooks/skills/config and/or update the CLI binary |
+| `jujilin update [--check] [--workspace-only] [--binary-only] [--force-docs]` | Non-destructively upgrade workspace hooks/skills/config and/or update the CLI binary (automatic background checks every 24h; opt out with `JUJILIN_NO_UPDATE_CHECK=1` or `updates.auto_check: false`) |
 | `jujilin tui [--dir <path>]` | Launch the live interactive TUI control panel with Vim mode |
 | `jujilin setup [--adapter antigravity\|claude\|all] [--local-only] [--force]` | Scaffold config, hooks, skill, and `AGENTS.md`/`CLAUDE.md` |
 | `jujilin git sync \| status` | Apply or inspect `.gitignore` and local-only `.git/info/exclude` rules |

@@ -1680,3 +1680,56 @@ fn v06_rich_edge_cases_and_non_destructive_workspace_update() {
     assert!(yaml_after.contains("language: \"auto\""));
     assert!(yaml_after.contains("routing:"));
 }
+
+#[test]
+fn v061_cached_auto_update_check_and_tui_badge() {
+    use jujilin::config::UpdatesConfig;
+    use jujilin::tui::AppState;
+    use jujilin::updater::{
+        CachedReleaseCheck, is_cache_fresh, read_cached_release, release_from_cache_path,
+        update_check_disabled, write_cached_release,
+    };
+
+    let ws = tempdir().unwrap();
+    let cache_file = ws.path().join("update-check.json");
+
+    // Disabled config suppresses background checks.
+    assert!(update_check_disabled(&UpdatesConfig {
+        auto_check: false,
+        check_interval_hours: 24,
+    }));
+
+    // Write a newer release entry and verify freshness + update detection (zero network).
+    let entry_new = CachedReleaseCheck {
+        checked_at_unix: 1_700_000_000,
+        latest_version: "v9.9.9".to_string(),
+        release_url: "https://github.com/OsqY/jujilin/releases/tag/v9.9.9".to_string(),
+    };
+    write_cached_release(&cache_file, &entry_new).unwrap();
+    let loaded = read_cached_release(&cache_file).unwrap();
+    assert_eq!(loaded.latest_version, "v9.9.9");
+    assert!(is_cache_fresh(&loaded, 24, 1_700_000_000 + 3600));
+    assert!(!is_cache_fresh(&loaded, 24, 1_700_000_000 + 25 * 3600));
+
+    let rc_new = release_from_cache_path(&cache_file).unwrap();
+    assert!(rc_new.update_available);
+    assert_eq!(rc_new.latest_version, "v9.9.9");
+
+    // TUI loads cached release state and surfaces it for the header badge.
+    let mut app = AppState::new(ws.path()).unwrap();
+    app.load_cached_release_from(&cache_file);
+    assert!(app.available_release().unwrap().update_available);
+    assert_eq!(app.available_release().unwrap().latest_version, "v9.9.9");
+
+    // Older cached version reports update_available = false.
+    write_cached_release(
+        &cache_file,
+        &CachedReleaseCheck {
+            checked_at_unix: 1_700_000_000,
+            latest_version: "v0.1.0".to_string(),
+            release_url: "https://github.com/OsqY/jujilin/releases/tag/v0.1.0".to_string(),
+        },
+    )
+    .unwrap();
+    assert!(!release_from_cache_path(&cache_file).unwrap().update_available);
+}
