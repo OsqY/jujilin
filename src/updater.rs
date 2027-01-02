@@ -112,8 +112,13 @@ pub fn check_workspace_status(root: &Path) -> WorkspaceSyncStatus {
     if cl_settings.exists() {
         match fs::read_to_string(&cl_settings) {
             Ok(raw) => {
-                if !raw.contains("jujilin gate pre-edit") || !raw.contains("jujilin gate post-edit") {
-                    reasons.push(".claude/settings.json is missing latest jujilin gate hooks".to_string());
+                if !raw.contains("jujilin gate pre-edit --protocol claude")
+                    || !raw.contains("jujilin gate post-edit --protocol claude")
+                {
+                    reasons.push(
+                        ".claude/settings.json is missing latest jujilin gate hooks (--protocol claude)"
+                            .to_string(),
+                    );
                 }
             }
             Err(_) => reasons.push(".claude/settings.json is unreadable".to_string()),
@@ -367,21 +372,35 @@ pub struct ReleaseCheck {
     pub release_url: String,
 }
 
+fn ps_escape_single_quoted(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
 fn fetch_url_text(url: &str) -> Result<String> {
     let out = if cfg!(target_os = "windows") {
+        let url_esc = ps_escape_single_quoted(url);
         Command::new("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
                 &format!(
-                    "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (Invoke-WebRequest -UseBasicParsing -Uri '{url}' -Headers @{{'User-Agent'='jujilin-updater'}}).Content"
+                    "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri '{url_esc}' -Headers @{{'User-Agent'='jujilin-updater'}}).Content"
                 ),
             ])
             .output()
             .context("Failed to run powershell to check latest release")?
     } else {
         Command::new("curl")
-            .args(["-fsSL", "-H", "User-Agent: jujilin-updater", url])
+            .args([
+                "-fsSL",
+                "--connect-timeout",
+                "5",
+                "--max-time",
+                "15",
+                "-H",
+                "User-Agent: jujilin-updater",
+                url,
+            ])
             .output()
             .context("Failed to run curl to check latest release")?
     };
@@ -398,19 +417,30 @@ fn fetch_url_text(url: &str) -> Result<String> {
 fn download_url_to_file(url: &str, dst: &Path) -> Result<()> {
     let dst_str = dst.to_string_lossy().to_string();
     let out = if cfg!(target_os = "windows") {
+        let url_esc = ps_escape_single_quoted(url);
+        let dst_esc = ps_escape_single_quoted(&dst_str);
         Command::new("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
                 &format!(
-                    "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '{url}' -OutFile '{dst_str}'"
+                    "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri '{url_esc}' -OutFile '{dst_esc}'"
                 ),
             ])
             .output()
             .context("Failed to download release via powershell")?
     } else {
         Command::new("curl")
-            .args(["-fsSL", "-o", &dst_str, url])
+            .args([
+                "-fsSL",
+                "--connect-timeout",
+                "10",
+                "--max-time",
+                "120",
+                "-o",
+                &dst_str,
+                url,
+            ])
             .output()
             .context("Failed to download release via curl")?
     };
@@ -622,24 +652,32 @@ pub fn update_binary_from_github() -> Result<String> {
     }
 
     let asset = platform_asset_name(&info.latest_version)?;
-    let base = format!("https://github.com/{REPO_SLUG}/releases/download/{}", info.latest_version);
-    let archive_url = format!("{base}/{asset}");
-    let sums_url = format!("{base}/SHA256SUMS.txt");
-
     let tmp_dir = std::env::temp_dir().join(format!("jujilin-update-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir)?;
 
-    let archive_path = tmp_dir.join(&asset);
+    let res = install_release_asset(&info, &asset, &tmp_dir);
+    let _ = fs::remove_dir_all(&tmp_dir);
+    res
+}
+
+fn install_release_asset(info: &ReleaseCheck, asset: &str, tmp_dir: &Path) -> Result<String> {
+    let base = format!(
+        "https://github.com/{REPO_SLUG}/releases/download/{}",
+        info.latest_version
+    );
+    let archive_url = format!("{base}/{asset}");
+    let sums_url = format!("{base}/SHA256SUMS.txt");
+
+    let archive_path = tmp_dir.join(asset);
     download_url_to_file(&archive_url, &archive_path)?;
 
     // Verify SHA-256 when SHA256SUMS.txt is published.
     if let Ok(sums_text) = fetch_url_text(&sums_url) {
         let actual = sha256_file_hex(&archive_path)?;
-        if let Some(line) = sums_text.lines().find(|l| l.contains(&asset)) {
+        if let Some(line) = sums_text.lines().find(|l| l.contains(asset)) {
             let expected = line.split_whitespace().next().unwrap_or("");
             if !expected.is_empty() && !actual.eq_ignore_ascii_case(expected) {
-                let _ = fs::remove_dir_all(&tmp_dir);
                 bail!("SHA-256 mismatch for {asset}: expected {expected}, got {actual}");
             }
         }
@@ -648,14 +686,14 @@ pub fn update_binary_from_github() -> Result<String> {
     let extract_dir = tmp_dir.join("out");
     fs::create_dir_all(&extract_dir)?;
     let extract_ok = if asset.ends_with(".zip") {
+        let archive_esc = ps_escape_single_quoted(&archive_path.to_string_lossy());
+        let extract_esc = ps_escape_single_quoted(&extract_dir.to_string_lossy());
         Command::new("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
                 &format!(
-                    "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-                    archive_path.display(),
-                    extract_dir.display()
+                    "Expand-Archive -Path '{archive_esc}' -DestinationPath '{extract_esc}' -Force"
                 ),
             ])
             .status()
@@ -674,7 +712,6 @@ pub fn update_binary_from_github() -> Result<String> {
             .unwrap_or(false)
     };
     if !extract_ok {
-        let _ = fs::remove_dir_all(&tmp_dir);
         bail!("Failed to extract {asset}");
     }
 
@@ -685,7 +722,6 @@ pub fn update_binary_from_github() -> Result<String> {
     };
     let new_bin = extract_dir.join(bin_name);
     if !new_bin.exists() {
-        let _ = fs::remove_dir_all(&tmp_dir);
         bail!("Extracted archive did not contain {bin_name}");
     }
 
@@ -695,8 +731,12 @@ pub fn update_binary_from_github() -> Result<String> {
         let _ = fs::remove_file(&backup);
         fs::rename(&current_exe, &backup)
             .with_context(|| format!("Failed to rename running exe {}", current_exe.display()))?;
-        fs::copy(&new_bin, &current_exe)
-            .with_context(|| format!("Failed to copy new exe to {}", current_exe.display()))?;
+        if let Err(err) = fs::copy(&new_bin, &current_exe) {
+            let _ = fs::rename(&backup, &current_exe);
+            return Err(err).with_context(|| {
+                format!("Failed to copy new exe to {}", current_exe.display())
+            });
+        }
     } else {
         let staged = current_exe.with_extension("new");
         fs::copy(&new_bin, &staged)?;
@@ -710,11 +750,112 @@ pub fn update_binary_from_github() -> Result<String> {
         fs::rename(&staged, &current_exe)?;
     }
 
-    let _ = fs::remove_dir_all(&tmp_dir);
     Ok(format!(
         "Updated jujilin from v{} to {} at {}",
         info.current_version,
         info.latest_version,
         current_exe.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ps_escape_single_quoted_doubles_apostrophes() {
+        assert_eq!(
+            ps_escape_single_quoted(r"C:\Users\O'Connor\Temp"),
+            r"C:\Users\O''Connor\Temp"
+        );
+    }
+
+    #[test]
+    fn is_newer_version_handles_v_prefix_and_prerelease() {
+        assert!(is_newer_version("v0.9.0", "0.8.0"));
+        assert!(!is_newer_version("0.8.0", "v0.8.0"));
+        assert!(is_newer_version("0.8.1-rc1", "0.8.0"));
+        assert!(!is_newer_version("not-a-version", "0.8.0"));
+    }
+
+    #[test]
+    fn merge_claude_hooks_preserves_custom_hooks_and_upgrades_jujilin() {
+        let mut target = serde_json::json!({
+            "hooks": {
+                "PreToolUse": [
+                    {
+                        "matcher": "Bash",
+                        "hooks": [{ "type": "command", "command": "echo custom" }]
+                    },
+                    {
+                        "matcher": "Edit|Write|Bash",
+                        "hooks": [{ "type": "command", "command": "jujilin gate pre-edit" }]
+                    }
+                ]
+            }
+        });
+        let starter: serde_json::Value = serde_json::from_str(setup::CLAUDE_SETTINGS_JSON).unwrap();
+        merge_claude_hooks(&mut target, &starter);
+
+        let pre = target["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 2);
+        assert!(pre.iter().any(|e| {
+            e["hooks"][0]["command"].as_str() == Some("echo custom")
+        }));
+        assert!(pre.iter().any(|e| {
+            e["hooks"][0]["command"].as_str() == Some("jujilin gate pre-edit --protocol claude")
+        }));
+        assert!(!pre.iter().any(|e| {
+            e["hooks"][0]["command"].as_str() == Some("jujilin gate pre-edit")
+        }));
+
+        let stop = target["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(
+            stop[0]["hooks"][0]["command"].as_str(),
+            Some("jujilin gate post-edit --protocol claude")
+        );
+    }
+
+    #[test]
+    fn check_workspace_status_flags_claude_hooks_missing_protocol_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        fs::create_dir_all(root.join(".claude")).unwrap();
+        fs::write(
+            root.join(CONFIG_FILENAME),
+            "language: \"auto\"\nrouting:\n  scoped_subtask:\n    model_tier: \"low\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(".claude/settings.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "hooks": {
+                    "PreToolUse": [{
+                        "matcher": "Edit|Write|Bash",
+                        "hooks": [{ "type": "command", "command": "jujilin gate pre-edit" }]
+                    }],
+                    "Stop": [{
+                        "hooks": [{ "type": "command", "command": "jujilin gate post-edit" }]
+                    }]
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        write_setup_meta(root, vec!["claude".to_string()]).unwrap();
+
+        let status = check_workspace_status(root);
+        assert!(status.configured);
+        assert!(status.needs_update);
+        assert!(
+            status.reasons.iter().any(|r| r.contains("--protocol claude")),
+            "expected --protocol claude drift reason, got {:?}",
+            status.reasons
+        );
+
+        upgrade_workspace(root, false).unwrap();
+        let after = check_workspace_status(root);
+        assert!(!after.needs_update, "unexpected drift after upgrade: {:?}", after.reasons);
+    }
 }

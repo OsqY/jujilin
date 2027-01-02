@@ -933,6 +933,35 @@ impl AppState {
                 Ok(msg) => self.status_msg = msg,
                 Err(e) => self.status_msg = format!("Binary update failed: {e:#}"),
             },
+            "checkpoint" => {
+                let Some(run_id) = self.active_run().map(str::to_string) else {
+                    self.status_msg = "No active run for checkpoint.".to_string();
+                    return;
+                };
+                let label = if arg.trim().is_empty() { "tui" } else { arg.trim() };
+                match crate::checkpoint::save_checkpoint(&self.root, &run_id, label) {
+                    Ok(cp) => {
+                        self.status_msg = format!("Saved checkpoint #{} ({})", cp.step, cp.label);
+                    }
+                    Err(e) => self.status_msg = format!("Checkpoint failed: {e:#}"),
+                }
+            }
+            "rewind" => {
+                let Some(run_id) = self.active_run().map(str::to_string) else {
+                    self.status_msg = "No active run for rewind.".to_string();
+                    return;
+                };
+                match arg.trim().parse::<usize>() {
+                    Ok(step) => match crate::checkpoint::rewind_checkpoint(&self.root, &run_id, step) {
+                        Ok(cp) => {
+                            let _ = self.reload();
+                            self.status_msg = format!("Rewound to checkpoint #{} ({})", cp.step, cp.label);
+                        }
+                        Err(e) => self.status_msg = format!("Rewind failed: {e:#}"),
+                    },
+                    Err(_) => self.status_msg = "Usage: :rewind <step-number>".to_string(),
+                }
+            }
             "strict" => match toggle_bool_yaml_key(&self.root, "strict_gate") {
                 Ok(val) => {
                     let _ = self.reload();
@@ -1025,23 +1054,38 @@ impl AppState {
             &sample,
         );
         let theme = i18n::resolve_theme(None, self.config.branding.as_ref());
-        let html = renderer::render_html(&renderer::RenderContext {
-            scope: &run.scope,
-            dossier: &run.dossier,
-            blast: run.blast.as_ref(),
-            live_db: run.live_db.as_ref(),
-            audit: run.audit.as_ref(),
-            diffs: &diffs,
-            snapshots: &run.snapshots,
-            branding: &resolved_branding,
-            stage,
-            dossier_sha: &run.hash,
-            approval: run.approval.as_ref(),
-            config_project_name: &self.config.display_project_name(&self.root),
-            guidelines: &run.guidelines,
-            lang,
-            theme,
-        });
+        let dry_run: Option<crate::db::DbDryRunReport> =
+            state::read_optional_json(&rdir.join("db-dry-run.json")).ok().flatten();
+        let memories = crate::memory::query_memory(
+            &self.root,
+            &run.scope.symbols,
+            &run.dossier.proposed_fix.files_to_modify,
+            &run.scope.modules,
+            Some(&run.scope.task_id),
+            5,
+        )
+        .unwrap_or_default();
+        let html = renderer::render_html_with_extras(
+            &renderer::RenderContext {
+                scope: &run.scope,
+                dossier: &run.dossier,
+                blast: run.blast.as_ref(),
+                live_db: run.live_db.as_ref(),
+                audit: run.audit.as_ref(),
+                diffs: &diffs,
+                snapshots: &run.snapshots,
+                branding: &resolved_branding,
+                stage,
+                dossier_sha: &run.hash,
+                approval: run.approval.as_ref(),
+                config_project_name: &self.config.display_project_name(&self.root),
+                guidelines: &run.guidelines,
+                lang,
+                theme,
+            },
+            dry_run.as_ref(),
+            &memories,
+        );
         let out_path = match stage {
             Stage::PreEdit => rdir.join("01-pre-edit-review.html"),
             Stage::Final => rdir.join("02-final-verification.html"),
@@ -2216,6 +2260,7 @@ fn draw_help_overlay(f: &mut Frame) {
         Line::from("               :wt-create <task> [branch] [base] :wt-use <t>"),
         Line::from("               :wt-tab [t] :wt-split [t] :wt-clean <t> [--force]"),
         Line::from("               :update :update-hooks :check-update :update-binary"),
+        Line::from("               :checkpoint [label] :rewind <step>"),
         Line::from("               :strict :lock :r :h"),
     ];
     let popup = Paragraph::new(lines)

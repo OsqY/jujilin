@@ -727,6 +727,7 @@ CREATE TRIGGER trg_orders_touch AFTER UPDATE ON orders BEGIN SELECT 1; END;
                 dsn: Some(db_file.to_string_lossy().to_string()),
                 dsn_env: None,
                 schemas: vec![],
+                permissions: jujilin::config::DatabasePermissions::default(),
             }],
             &["orders".to_string()],
             false,
@@ -1023,6 +1024,7 @@ fn v04_incremental_scan_db_cache_and_book_polish() {
             dsn: Some(db_file.to_string_lossy().to_string()),
             dsn_env: None,
             schemas: vec![],
+            permissions: jujilin::config::DatabasePermissions::default(),
         }];
         let d1 = inspect_databases_cached(root, &db_cfg, &["orders".to_string()], false, 3600, false);
         assert_eq!(d1.cache_hits, 0);
@@ -2075,4 +2077,193 @@ fn v08_tui_multi_worktree_management_and_switching() {
 
     app.execute_command("wt-clean feat-b --force");
     assert_eq!(app.worktrees().len(), 1);
+}
+
+#[test]
+fn v09_db_permissions_dry_run_memory_checkpoint_mcp_and_graph() {
+    use jujilin::config::{DatabaseConfig, DatabasePermissions};
+    use jujilin::db::{DbOperation, evaluate_db_permission, run_db_dry_run};
+    use jujilin::diff::DiffBundle;
+    use jujilin::i18n::{Lang, ThemeMode};
+    use jujilin::mcp::handle_jsonrpc_message;
+    use jujilin::memory::{index_run, query_memory};
+    use jujilin::renderer::render_html_with_extras;
+
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+
+    // 1. Seed two runs so tribal memory surfaces run-1 inside run-2.
+    let s1 = Scope {
+        task_id: "orders-prev".to_string(),
+        title: "Orders tax rounding fix".to_string(),
+        project_name: "erp".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec!["billing".to_string()],
+        symbols: vec!["orders".to_string()],
+        external_projects: vec![],
+        created_at: "2027-01-01T00:00:00Z".to_string(),
+    };
+    let mut d1 = Dossier::starter(&s1);
+    d1.diagnostic.root_cause = "Trigger overwrote tax_total with stale default".to_string();
+    d1.proposed_fix.files_to_modify = vec!["src/orders.rs".to_string()];
+    d1.edge_cases.push(jujilin::state::EdgeCase {
+        id: "EC-1".to_string(),
+        title: "Negative discount".to_string(),
+        scenario: "Discount > total".to_string(),
+        mitigation: "Clamp at zero".to_string(),
+        status: "verified".to_string(),
+        ..Default::default()
+    });
+    let r1 = jujilin::state::run_dir(root, "orders-prev");
+    write_json(&r1.join("scope.json"), &s1).unwrap();
+    write_json(&r1.join("dossier.json"), &d1).unwrap();
+    let h1 = compute_run_hash(&s1, &d1).unwrap();
+    write_json(
+        &r1.join("approval.json"),
+        &jujilin::state::Approval {
+            task_id: "orders-prev".to_string(),
+            dossier_sha256: h1,
+            approved_by: "qa".to_string(),
+            approved_at: "2027-01-01T00:00:00Z".to_string(),
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    index_run(root, "orders-prev").unwrap();
+
+    let s2 = Scope {
+        task_id: "orders-next".to_string(),
+        title: "Update orders status".to_string(),
+        project_name: "erp".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec!["billing".to_string()],
+        symbols: vec!["orders".to_string()],
+        external_projects: vec![],
+        created_at: "2027-01-01T01:00:00Z".to_string(),
+    };
+    let d2 = Dossier::starter(&s2);
+    let memories = query_memory(
+        root,
+        &s2.symbols,
+        &["src/orders.rs".to_string()],
+        &s2.modules,
+        Some("orders-next"),
+        5,
+    )
+    .unwrap();
+    assert_eq!(memories.len(), 1);
+    assert_eq!(memories[0].entry.run_id, "orders-prev");
+
+    // 2. DB Permissions & optional live SQLite shadow dry-run with trigger verification.
+    let mut db_cfg = DatabaseConfig {
+        name: "stage_db".to_string(),
+        engine: "sqlite".to_string(),
+        dsn: Some("stage.db".to_string()),
+        dsn_env: None,
+        schemas: vec![],
+        permissions: DatabasePermissions {
+            access_mode: "dry_run_rollback".to_string(),
+            allow_select: true,
+            allow_dry_run: true,
+            allow_dml: true,
+            allow_ddl: false,
+            allow_stored_proc_exec: false,
+            allowed_tables: vec![],
+            denied_tables: vec!["payroll".to_string()],
+            max_rows: 50,
+            timeout_secs: 15,
+            require_approval_for_write: true,
+        },
+    };
+    assert!(!evaluate_db_permission(&db_cfg, DbOperation::DryRun, Some("UPDATE payroll SET salary = 0"), &[]).allowed);
+    assert!(evaluate_db_permission(&db_cfg, DbOperation::DryRun, Some("UPDATE orders SET status = 'paid'"), &[]).allowed);
+
+    let mut dry_run_report = None;
+    if Command::new("sqlite3").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        let db_file = root.join("stage.db");
+        let setup_sql = r#"
+CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, total REAL);
+CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, note TEXT);
+CREATE TRIGGER trg_order_audit AFTER UPDATE ON orders
+BEGIN
+  INSERT INTO audit_log (order_id, note) VALUES (NEW.id, 'changed:' || NEW.status);
+END;
+INSERT INTO orders (id, status, total) VALUES (1, 'pending', 100.0);
+"#;
+        let st = Command::new("sqlite3")
+            .arg(&db_file)
+            .arg(setup_sql)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        db_cfg.dsn = Some(db_file.to_string_lossy().to_string());
+
+        let dr = run_db_dry_run(
+            root,
+            &db_cfg,
+            "UPDATE orders SET status = 'paid' WHERE id = 1",
+            &["orders".to_string(), "audit_log".to_string()],
+        )
+        .unwrap();
+        assert!(dr.rolled_back);
+        assert_eq!(dr.table_diffs[0].modified.len(), 1);
+        assert!(dr.table_diffs[0].modified[0].changed_columns.contains(&"status".to_string()));
+        assert_eq!(dr.table_diffs[1].inserted.len(), 1);
+
+        // Verify ROLLBACK truly left the database untouched.
+        let check = Command::new("sqlite3")
+            .arg(&db_file)
+            .arg("SELECT status FROM orders WHERE id = 1; SELECT count(*) FROM audit_log;")
+            .output()
+            .unwrap();
+        let out_txt = String::from_utf8_lossy(&check.stdout);
+        assert!(out_txt.contains("pending"));
+        assert!(out_txt.contains('0'));
+        dry_run_report = Some(dr);
+    }
+
+    // 3. Render HTML with tribal memory, interactive blast-radius graph, and optional dry-run.
+    let branding = resolve_branding(root, None, None, None).unwrap();
+    let html = render_html_with_extras(
+        &RenderContext {
+            scope: &s2,
+            dossier: &d2,
+            blast: None,
+            live_db: None,
+            audit: None,
+            diffs: &DiffBundle::default(),
+            snapshots: &[],
+            branding: &branding,
+            stage: Stage::PreEdit,
+            dossier_sha: "abc123456789",
+            approval: None,
+            config_project_name: "erp",
+            guidelines: &[],
+            lang: Lang::En,
+            theme: ThemeMode::Auto,
+        },
+        dry_run_report.as_ref(),
+        &memories,
+    );
+    assert!(html.contains(r#"id="tribal-memory""#));
+    assert!(html.contains("Trigger overwrote tax_total"));
+    assert!(html.contains(r#"id="blast-graph""#));
+    if dry_run_report.is_some() {
+        assert!(html.contains(r#"id="db-dry-run""#));
+        assert!(html.contains("ROLLED BACK"));
+    }
+
+    // 4. MCP server searches tribal memory cleanly.
+    let mcp_resp = handle_jsonrpc_message(
+        root,
+        r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"jujilin_search_memory","arguments":{"symbols":["orders"]}}}"#,
+    )
+    .unwrap();
+    assert_eq!(mcp_resp["result"]["isError"], false);
+    assert!(
+        mcp_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("orders-prev")
+    );
 }

@@ -122,6 +122,14 @@ fn render_toc_item(
 }
 
 pub fn render_html(ctx: &RenderContext<'_>) -> String {
+    render_html_with_extras(ctx, None, &[])
+}
+
+pub fn render_html_with_extras(
+    ctx: &RenderContext<'_>,
+    dry_run: Option<&crate::db::DbDryRunReport>,
+    memories: &[crate::memory::MemoryMatch],
+) -> String {
     let b = ctx.branding;
     let lang = ctx.lang;
     let s = lang.strings();
@@ -602,6 +610,42 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         }
         let _ = writeln!(out, "</div>");
     }
+    if !memories.is_empty() {
+        let _ = writeln!(
+            out,
+            r#"<div id="tribal-memory" style="margin-top:16px;"><h3>Previously on This Table / Module (Tribal Memory)</h3>"#
+        );
+        for m in memories {
+            let matched = escape_html(&m.matched_on.join(", "));
+            let _ = writeln!(
+                out,
+                r#"<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><strong>{} — {}</strong><span style="display:flex;gap:4px;flex-wrap:wrap;"><span class="badge badge-info">{}</span><span class="badge {}">{}</span></span></div>"#,
+                escape_html(&m.entry.run_id),
+                escape_html(&m.entry.title),
+                matched,
+                risk_badge_class(&m.entry.risk_level),
+                escape_html(&lang.risk_label(&m.entry.risk_level))
+            );
+            if !m.entry.root_cause.trim().is_empty() {
+                let _ = writeln!(
+                    out,
+                    r#"<div style="font-size:0.86rem;margin-top:4px;"><strong>Root cause:</strong> {}</div>"#,
+                    escape_html(&m.entry.root_cause)
+                );
+            }
+            for ec in m.entry.edge_cases.iter().take(3) {
+                let _ = writeln!(
+                    out,
+                    r#"<div class="muted" style="font-size:0.82rem;margin-top:2px;">• <code>{}</code> {}: {}</div>"#,
+                    escape_html(&ec.id),
+                    escape_html(&ec.title),
+                    escape_html(&ec.mitigation)
+                );
+            }
+            let _ = writeln!(out, "</div>");
+        }
+        let _ = writeln!(out, "</div>");
+    }
     let _ = writeln!(out, "</div></section>");
 
     // Chapter 2: Workflow & Data Flow
@@ -916,6 +960,10 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
         }
         let _ = writeln!(out, "</details>");
     }
+    render_blast_graph(&mut out, ctx);
+    if let Some(dr) = dry_run {
+        render_db_dry_run(&mut out, dr);
+    }
     let _ = writeln!(out, "</section>");
 
     // Chapter 5: Edge Cases
@@ -1022,6 +1070,42 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
                 escape_html(s.resolution),
                 escape_html(&ec.resolution_note)
             );
+        }
+        let _ = writeln!(out, "</div>");
+    }
+    if !memories.is_empty() {
+        let _ = writeln!(
+            out,
+            r#"<div id="tribal-memory" style="margin-top:16px;"><h3>Previously on This Table / Module (Tribal Memory)</h3>"#
+        );
+        for m in memories {
+            let matched = escape_html(&m.matched_on.join(", "));
+            let _ = writeln!(
+                out,
+                r#"<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><strong>{} — {}</strong><span style="display:flex;gap:4px;flex-wrap:wrap;"><span class="badge badge-info">{}</span><span class="badge {}">{}</span></span></div>"#,
+                escape_html(&m.entry.run_id),
+                escape_html(&m.entry.title),
+                matched,
+                risk_badge_class(&m.entry.risk_level),
+                escape_html(&lang.risk_label(&m.entry.risk_level))
+            );
+            if !m.entry.root_cause.trim().is_empty() {
+                let _ = writeln!(
+                    out,
+                    r#"<div style="font-size:0.86rem;margin-top:4px;"><strong>Root cause:</strong> {}</div>"#,
+                    escape_html(&m.entry.root_cause)
+                );
+            }
+            for ec in m.entry.edge_cases.iter().take(3) {
+                let _ = writeln!(
+                    out,
+                    r#"<div class="muted" style="font-size:0.82rem;margin-top:2px;">• <code>{}</code> {}: {}</div>"#,
+                    escape_html(&ec.id),
+                    escape_html(&ec.title),
+                    escape_html(&ec.mitigation)
+                );
+            }
+            let _ = writeln!(out, "</div>");
         }
         let _ = writeln!(out, "</div>");
     }
@@ -1373,6 +1457,220 @@ pub fn render_html(ctx: &RenderContext<'_>) -> String {
     let _ = writeln!(out, "<script>{REPORT_JS}</script>");
     let _ = writeln!(out, "</body></html>");
     out
+}
+
+fn render_blast_graph(out: &mut String, ctx: &RenderContext<'_>) {
+    let mut code_nodes: Vec<(String, String)> = Vec::new();
+    let mut db_nodes: Vec<(String, String)> = Vec::new();
+    let mut ext_nodes: Vec<(String, String)> = Vec::new();
+
+    if let Some(blast) = ctx.blast {
+        for m in blast.matches.iter().take(8) {
+            let lbl = format!("{} ({})", m.symbol, m.path.rsplit('/').next().unwrap_or(&m.path));
+            let meta = format!("{}:{} — {}", m.repo, m.path, m.line);
+            if !code_nodes.iter().any(|(l, _)| l == &lbl) {
+                code_nodes.push((lbl, meta));
+            }
+        }
+        for f in blast.sql_findings.iter().take(8) {
+            let lbl = format!("{}: {}", f.kind, f.entity);
+            let meta = format!("{}:{} — {}", f.repo, f.path, f.line);
+            if !db_nodes.iter().any(|(l, _)| l == &lbl) {
+                db_nodes.push((lbl, meta));
+            }
+        }
+    }
+    if let Some(db) = ctx.live_db {
+        for obj in db.objects.iter().take(8) {
+            let lbl = format!("{}: {}", obj.kind, obj.name);
+            let meta = format!("{} ({})", obj.database, obj.engine);
+            if !db_nodes.iter().any(|(l, _)| l == &lbl) && db_nodes.len() < 10 {
+                db_nodes.push((lbl, meta));
+            }
+        }
+    }
+    for imp in ctx.dossier.external_impacts.iter().take(8) {
+        ext_nodes.push((
+            imp.project.clone(),
+            format!("{} | risk: {}", imp.coupling, imp.risk),
+        ));
+    }
+    for sym in ctx.scope.symbols.iter().take(4) {
+        if code_nodes.is_empty() {
+            code_nodes.push((sym.clone(), "Tracked scope symbol".to_string()));
+        }
+    }
+
+    if code_nodes.is_empty() && db_nodes.is_empty() && ext_nodes.is_empty() {
+        return;
+    }
+
+    let cx = 450i32;
+    let cy = 175i32;
+    let trunc = |s: &str, max: usize| -> String {
+        if s.chars().count() <= max {
+            s.to_string()
+        } else {
+            format!("{}…", s.chars().take(max.saturating_sub(1)).collect::<String>())
+        }
+    };
+
+    let _ = writeln!(
+        out,
+        r#"<details id="blast-graph" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Interactive Blast-Radius Graph</summary>"#
+    );
+    let _ = writeln!(out, r#"<div class="blast-graph-wrap">"#);
+    let _ = writeln!(
+        out,
+        r#"<div class="blast-graph-toolbar"><span class="muted" style="font-size:0.8rem;">Click a node to inspect &amp; highlight edges</span><div style="display:flex;gap:6px;"><button type="button" class="btn" id="graph-zoom-in">+</button><button type="button" class="btn" id="graph-zoom-out">−</button><button type="button" class="btn" id="graph-zoom-reset">Reset</button></div></div>"#
+    );
+    let _ = writeln!(
+        out,
+        r#"<svg class="blast-graph-svg" viewBox="0 0 900 420" role="img" aria-label="Blast-radius dependency graph"><g id="blast-graph-viewport">"#
+    );
+
+    let mut edges_svg = String::new();
+    let mut nodes_svg = String::new();
+
+    let place_column = |items: &[(String, String)], x: i32, kind: &str, prefix: &str, edges: &mut String, nodes: &mut String| {
+        let count = items.len().max(1) as i32;
+        let span = 270i32;
+        let top = 40i32;
+        for (i, (label, meta)) in items.iter().enumerate() {
+            let y = if count == 1 {
+                cy
+            } else {
+                top + (span * i as i32) / (count - 1)
+            };
+            let id = format!("{prefix}-{i}");
+            let _ = writeln!(
+                edges,
+                r#"<line class="graph-edge" data-edge-from="center" data-edge-to="{id}" x1="{cx}" y1="{cy}" x2="{x}" y2="{y}" />"#
+            );
+            let _ = writeln!(
+                nodes,
+                r#"<g class="graph-node graph-node-{kind}" tabindex="0" role="button" data-node-id="{id}" data-node-label="{}" data-node-meta="{}"><rect x="{}" y="{}" width="190" height="32" rx="8" /><text x="{x}" y="{}" text-anchor="middle" dominant-baseline="central">{}</text></g>"#,
+                escape_html(label),
+                escape_html(meta),
+                x - 95,
+                y - 16,
+                y,
+                escape_html(&trunc(label, 24))
+            );
+        }
+    };
+
+    place_column(&code_nodes, 130, "code", "code", &mut edges_svg, &mut nodes_svg);
+    place_column(&db_nodes, 770, "db", "db", &mut edges_svg, &mut nodes_svg);
+
+    if !ext_nodes.is_empty() {
+        let count = ext_nodes.len().max(1) as i32;
+        for (i, (label, meta)) in ext_nodes.iter().enumerate() {
+            let x = if count == 1 {
+                cx
+            } else {
+                180 + (540 * i as i32) / (count - 1)
+            };
+            let y = 365i32;
+            let id = format!("ext-{i}");
+            let _ = writeln!(
+                edges_svg,
+                r#"<line class="graph-edge" data-edge-from="center" data-edge-to="{id}" x1="{cx}" y1="{cy}" x2="{x}" y2="{y}" />"#
+            );
+            let _ = writeln!(
+                nodes_svg,
+                r#"<g class="graph-node graph-node-external" tabindex="0" role="button" data-node-id="{id}" data-node-label="{}" data-node-meta="{}"><rect x="{}" y="{}" width="150" height="32" rx="8" /><text x="{x}" y="{}" text-anchor="middle" dominant-baseline="central">{}</text></g>"#,
+                escape_html(label),
+                escape_html(meta),
+                x - 75,
+                y - 16,
+                y,
+                escape_html(&trunc(label, 19))
+            );
+        }
+    }
+
+    let _ = writeln!(
+        nodes_svg,
+        r#"<g class="graph-node graph-node-center" tabindex="0" role="button" data-node-id="center" data-node-label="{}" data-node-meta="{}"><rect x="{}" y="{}" width="170" height="44" rx="12" /><text x="{cx}" y="{cy}" text-anchor="middle" dominant-baseline="central">{}</text></g>"#,
+        escape_html(&ctx.scope.task_id),
+        escape_html(&ctx.scope.title),
+        cx - 85,
+        cy - 22,
+        escape_html(&trunc(&ctx.scope.task_id, 20))
+    );
+
+    out.push_str(&edges_svg);
+    out.push_str(&nodes_svg);
+    let _ = writeln!(out, "</g></svg>");
+    let _ = writeln!(
+        out,
+        r#"<div id="blast-graph-inspector" class="graph-inspector muted">Select any node to view details.</div></div></details>"#
+    );
+}
+
+fn render_db_dry_run(out: &mut String, dr: &crate::db::DbDryRunReport) {
+    let rb_badge = if dr.rolled_back {
+        r#"<span class="badge badge-ok">ROLLED BACK</span>"#
+    } else {
+        r#"<span class="badge badge-bad">NOT ROLLED BACK</span>"#
+    };
+    let _ = writeln!(
+        out,
+        r#"<details id="db-dry-run" open style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">Database Shadow Dry-Run ({}) {rb_badge}</summary>"#,
+        escape_html(&dr.database)
+    );
+    let _ = writeln!(
+        out,
+        r#"<div class="evidence-item" style="margin-top:8px;"><div class="muted" style="font-size:0.8rem;">Engine: <code>{}</code> | Watched tables: <code>{}</code></div><pre class="code-block">{}</pre>"#,
+        escape_html(&dr.engine),
+        escape_html(&dr.watched_tables.join(", ")),
+        escape_html(&dr.sql)
+    );
+    for w in &dr.warnings {
+        let _ = writeln!(
+            out,
+            r#"<div class="badge badge-warn" style="margin-top:4px;">{}</div>"#,
+            escape_html(w)
+        );
+    }
+    for td in &dr.table_diffs {
+        let _ = writeln!(
+            out,
+            r#"<div style="margin-top:10px;"><strong>Table <code>{}</code></strong> — rows: {} → {} (<span class="badge badge-ok">+{}</span> <span class="badge badge-info">~{}</span> <span class="badge badge-bad">-{}</span>)</div>"#,
+            escape_html(&td.table),
+            td.before_count,
+            td.after_count,
+            td.inserted.len(),
+            td.modified.len(),
+            td.deleted.len()
+        );
+        for m in &td.modified {
+            let _ = writeln!(
+                out,
+                r#"<div class="evidence-item" style="margin-top:4px;font-size:0.82rem;"><strong>Modified row #{}</strong> — changed: <code>{}</code><br><span class="muted">before:</span> <code>{}</code><br><span class="muted">after:</span> <code>{}</code></div>"#,
+                m.row_index,
+                escape_html(&m.changed_columns.join(", ")),
+                escape_html(&m.before.to_string()),
+                escape_html(&m.after.to_string())
+            );
+        }
+        for row in &td.inserted {
+            let _ = writeln!(
+                out,
+                r#"<div class="evidence-item" style="margin-top:4px;font-size:0.82rem;"><span class="badge badge-ok">inserted</span> <code>{}</code></div>"#,
+                escape_html(&row.to_string())
+            );
+        }
+        for row in &td.deleted {
+            let _ = writeln!(
+                out,
+                r#"<div class="evidence-item" style="margin-top:4px;font-size:0.82rem;"><span class="badge badge-bad">deleted</span> <code>{}</code></div>"#,
+                escape_html(&row.to_string())
+            );
+        }
+    }
+    let _ = writeln!(out, "</div></details>");
 }
 
 fn render_file_diff(out: &mut String, idx: usize, fd: &FileDiff) {

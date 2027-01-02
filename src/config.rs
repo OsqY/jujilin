@@ -92,6 +92,66 @@ pub struct DatabaseConfig {
     /// Optional schema allowlist (e.g. ["public", "billing"]).
     #[serde(default)]
     pub schemas: Vec<String>,
+    /// Granular permissions controlling how jujilin and MCP agents interact with this database.
+    #[serde(default)]
+    pub permissions: DatabasePermissions,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DatabasePermissions {
+    /// "deny" | "metadata_only" | "read_only" (default) | "dry_run_rollback" | "read_write"
+    #[serde(default = "default_db_access_mode")]
+    pub access_mode: String,
+    #[serde(default = "default_true")]
+    pub allow_select: bool,
+    #[serde(default)]
+    pub allow_dry_run: bool,
+    #[serde(default)]
+    pub allow_dml: bool,
+    #[serde(default)]
+    pub allow_ddl: bool,
+    #[serde(default)]
+    pub allow_stored_proc_exec: bool,
+    #[serde(default)]
+    pub allowed_tables: Vec<String>,
+    #[serde(default)]
+    pub denied_tables: Vec<String>,
+    #[serde(default = "default_db_max_rows")]
+    pub max_rows: usize,
+    #[serde(default = "default_db_timeout_secs")]
+    pub timeout_secs: u64,
+    #[serde(default = "default_true")]
+    pub require_approval_for_write: bool,
+}
+
+fn default_db_access_mode() -> String {
+    "read_only".to_string()
+}
+
+fn default_db_max_rows() -> usize {
+    100
+}
+
+fn default_db_timeout_secs() -> u64 {
+    15
+}
+
+impl Default for DatabasePermissions {
+    fn default() -> Self {
+        Self {
+            access_mode: default_db_access_mode(),
+            allow_select: true,
+            allow_dry_run: false,
+            allow_dml: false,
+            allow_ddl: false,
+            allow_stored_proc_exec: false,
+            allowed_tables: Vec::new(),
+            denied_tables: Vec::new(),
+            max_rows: default_db_max_rows(),
+            timeout_secs: default_db_timeout_secs(),
+            require_approval_for_write: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

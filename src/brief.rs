@@ -298,3 +298,12 @@ pub fn append_guidelines_section(out: &mut String, guidelines: &[ResolvedGuideli
         let _ = writeln!(out, "- **[{}]**{sev} {}{desc}", g.scope_label, g.title);
     }
 }
+
+/// Append matched institutional tribal-knowledge memory entries to a Markdown brief.
+pub fn append_memory_section(out: &mut String, memories: &[crate::memory::MemoryMatch]) {
+    if memories.is_empty() {
+        return;
+    }
+    let _ = writeln!(out);
+    out.push_str(&crate::memory::render_memory_markdown(memories));
+}

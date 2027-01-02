@@ -595,6 +595,15 @@ pub fn inspect_databases_cached(
     };
 
     for db in databases {
+        let perm = evaluate_db_permission(db, DbOperation::Inspect, None, &[]);
+        if !perm.allowed {
+            report.warnings.push(format!(
+                "Database '{}': introspection blocked by permissions ({})",
+                db.name,
+                perm.reasons.join("; ")
+            ));
+            continue;
+        }
         let engine = db.engine.to_ascii_lowercase();
 
         // Check TTL cache first unless refresh requested.
@@ -717,6 +726,724 @@ pub fn inspect_databases_cached(
     report
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DbOperation {
+    Inspect,
+    Query,
+    DryRun,
+    Write,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DbPermissionDecision {
+    pub allowed: bool,
+    pub effective_mode: String,
+    pub sql_kind: String,
+    pub touched_tables: Vec<String>,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DbQueryResult {
+    pub database: String,
+    pub engine: String,
+    pub row_count: usize,
+    pub truncated: bool,
+    pub rows: Vec<serde_json::Value>,
+    pub raw_output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DbRowChange {
+    pub row_index: usize,
+    pub before: serde_json::Value,
+    pub after: serde_json::Value,
+    pub changed_columns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DbDryRunTableDiff {
+    pub table: String,
+    pub before_count: usize,
+    pub after_count: usize,
+    pub inserted: Vec<serde_json::Value>,
+    pub deleted: Vec<serde_json::Value>,
+    pub modified: Vec<DbRowChange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DbDryRunReport {
+    pub generated_at: String,
+    pub database: String,
+    pub engine: String,
+    pub sql: String,
+    pub rolled_back: bool,
+    pub watched_tables: Vec<String>,
+    pub table_diffs: Vec<DbDryRunTableDiff>,
+    pub warnings: Vec<String>,
+}
+
+/// Strip SQL line/block comments and single-quoted string literals so permission checks
+/// cannot be bypassed or fooled by literal text.
+fn sanitize_sql_for_analysis(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Line comment --
+        if bytes[i] == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        // Block comment /* ... */
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            out.push(' ');
+            continue;
+        }
+        // Single-quoted string literal '...'
+        if bytes[i] == b'\'' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str(" '' ");
+            continue;
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out.to_ascii_uppercase()
+}
+
+fn extract_sql_tables(sanitized_upper: &str) -> Vec<String> {
+    let re = Regex::new(
+        r#"\b(?:FROM|JOIN|INTO|UPDATE|TABLE|TRUNCATE)\s+(?:ONLY\s+)?([A-Za-z_][A-Za-z0-9_.\[\]`"]*)"#,
+    )
+    .expect("valid table regex");
+    let mut tables = Vec::new();
+    for cap in re.captures_iter(sanitized_upper) {
+        let raw = cap[1]
+            .trim_matches(|c| matches!(c, '"' | '`' | '[' | ']' | ';'))
+            .to_ascii_lowercase();
+        if raw.is_empty()
+            || matches!(
+                raw.as_str(),
+                "select" | "where" | "set" | "values" | "if" | "exists" | "not"
+            )
+        {
+            continue;
+        }
+        if !tables.contains(&raw) {
+            tables.push(raw);
+        }
+    }
+    tables
+}
+
+fn classify_sql_kind(sanitized_upper: &str) -> &'static str {
+    let trimmed = sanitized_upper.trim();
+    if trimmed.is_empty() {
+        return "empty";
+    }
+    let has_kw = |kw: &str| {
+        Regex::new(&format!(r"\b{kw}\b"))
+            .map(|r| r.is_match(trimmed))
+            .unwrap_or(false)
+    };
+    if has_kw("COMMIT")
+        || trimmed.contains("END TRANSACTION")
+        || trimmed.contains("END WORK")
+    {
+        return "tx_commit";
+    }
+    if has_kw("DROP")
+        || has_kw("ALTER")
+        || has_kw("CREATE")
+        || has_kw("TRUNCATE")
+        || has_kw("GRANT")
+        || has_kw("REVOKE")
+    {
+        return "ddl";
+    }
+    if has_kw("EXEC") || has_kw("EXECUTE") || has_kw("CALL") {
+        return "stored_proc";
+    }
+    if has_kw("INSERT")
+        || has_kw("UPDATE")
+        || has_kw("DELETE")
+        || has_kw("MERGE")
+        || has_kw("REPLACE")
+    {
+        return "dml";
+    }
+    if trimmed.starts_with("SELECT")
+        || trimmed.starts_with("WITH")
+        || trimmed.starts_with("EXPLAIN")
+        || trimmed.starts_with("SHOW")
+        || trimmed.starts_with("PRAGMA")
+        || trimmed.starts_with("DESCRIBE")
+    {
+        return "select";
+    }
+    "unknown"
+}
+
+fn table_matches_pattern(table: &str, pattern: &str) -> bool {
+    let t = table.trim().to_ascii_lowercase();
+    let p = pattern.trim().to_ascii_lowercase();
+    if t == p {
+        return true;
+    }
+    let t_short = t.rsplit('.').next().unwrap_or(&t);
+    let p_short = p.rsplit('.').next().unwrap_or(&p);
+    t_short == p_short && !p.contains('.')
+}
+
+/// Evaluate whether `op` (and optional `sql` / `extra_tables`) is allowed under `db.permissions`.
+pub fn evaluate_db_permission(
+    db: &DatabaseConfig,
+    op: DbOperation,
+    sql: Option<&str>,
+    extra_tables: &[String],
+) -> DbPermissionDecision {
+    let perms = &db.permissions;
+    let mode_raw = perms.access_mode.trim().to_ascii_lowercase();
+    let effective_mode = if mode_raw.is_empty() {
+        "read_only".to_string()
+    } else {
+        mode_raw
+    };
+
+    let mut reasons = Vec::new();
+    let mut touched_tables: Vec<String> = extra_tables
+        .iter()
+        .map(|t| t.trim().to_ascii_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let sql_kind = if let Some(raw_sql) = sql {
+        let sanitized = sanitize_sql_for_analysis(raw_sql);
+        for tbl in extract_sql_tables(&sanitized) {
+            if !touched_tables.contains(&tbl) {
+                touched_tables.push(tbl);
+            }
+        }
+        classify_sql_kind(&sanitized).to_string()
+    } else {
+        "metadata".to_string()
+    };
+
+    if effective_mode == "deny" {
+        reasons.push("Database access_mode is 'deny'; all interactions are blocked.".to_string());
+        return DbPermissionDecision {
+            allowed: false,
+            effective_mode,
+            sql_kind,
+            touched_tables,
+            reasons,
+        };
+    }
+
+    match op {
+        DbOperation::Inspect => {
+            if !matches!(
+                effective_mode.as_str(),
+                "metadata_only" | "read_only" | "dry_run_rollback" | "read_write"
+            ) {
+                reasons.push(format!("Unknown access_mode '{effective_mode}'."));
+            }
+        }
+        DbOperation::Query => {
+            if effective_mode == "metadata_only" {
+                reasons.push("access_mode 'metadata_only' forbids executing SQL queries.".to_string());
+            }
+            if !perms.allow_select {
+                reasons.push("permissions.allow_select is false.".to_string());
+            }
+            match sql_kind.as_str() {
+                "select" => {}
+                "tx_commit" => reasons.push("Explicit COMMIT/END TRANSACTION is forbidden in query mode.".to_string()),
+                "ddl" => reasons.push("DDL statements are forbidden in query mode.".to_string()),
+                "dml" => reasons.push("DML statements are forbidden in query mode (use `dry-run` with allow_dry_run + allow_dml).".to_string()),
+                "stored_proc" => {
+                    if !perms.allow_stored_proc_exec {
+                        reasons.push("Stored procedure execution blocked (permissions.allow_stored_proc_exec is false).".to_string());
+                    }
+                }
+                _ => reasons.push(format!("SQL statement kind '{sql_kind}' is not allowed in query mode.")),
+            }
+        }
+        DbOperation::DryRun => {
+            if !matches!(effective_mode.as_str(), "dry_run_rollback" | "read_write") {
+                reasons.push(format!(
+                    "Dry-run requires access_mode 'dry_run_rollback' or 'read_write' (current: '{effective_mode}')."
+                ));
+            }
+            if !perms.allow_dry_run {
+                reasons.push("permissions.allow_dry_run is false; enable only on staging/dev databases.".to_string());
+            }
+            match sql_kind.as_str() {
+                "tx_commit" => reasons.push("Explicit COMMIT/END TRANSACTION is forbidden during shadow dry-run.".to_string()),
+                "ddl" => {
+                    if !perms.allow_ddl {
+                        reasons.push("DDL statements blocked (permissions.allow_ddl is false).".to_string());
+                    }
+                }
+                "dml" => {
+                    if !perms.allow_dml {
+                        reasons.push("DML statements blocked (permissions.allow_dml is false).".to_string());
+                    }
+                }
+                "stored_proc" => {
+                    if !perms.allow_stored_proc_exec {
+                        reasons.push("Stored procedure execution blocked (permissions.allow_stored_proc_exec is false).".to_string());
+                    }
+                }
+                "select" => {}
+                _ => reasons.push(format!("SQL statement kind '{sql_kind}' is not allowed in dry-run mode.")),
+            }
+        }
+        DbOperation::Write => {
+            if effective_mode != "read_write" {
+                reasons.push(format!(
+                    "Write requires access_mode 'read_write' (current: '{effective_mode}')."
+                ));
+            }
+            match sql_kind.as_str() {
+                "ddl" if !perms.allow_ddl => reasons.push("permissions.allow_ddl is false.".to_string()),
+                "dml" if !perms.allow_dml => reasons.push("permissions.allow_dml is false.".to_string()),
+                "stored_proc" if !perms.allow_stored_proc_exec => {
+                    reasons.push("permissions.allow_stored_proc_exec is false.".to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Table allowlist / denylist checks.
+    for tbl in &touched_tables {
+        if perms.denied_tables.iter().any(|p| table_matches_pattern(tbl, p)) {
+            reasons.push(format!(
+                "Table '{tbl}' is blocked by permissions.denied_tables."
+            ));
+        } else if !perms.allowed_tables.is_empty()
+            && !perms.allowed_tables.iter().any(|p| table_matches_pattern(tbl, p))
+        {
+            reasons.push(format!(
+                "Table '{tbl}' is not in permissions.allowed_tables."
+            ));
+        }
+    }
+
+    DbPermissionDecision {
+        allowed: reasons.is_empty(),
+        effective_mode,
+        sql_kind,
+        touched_tables,
+        reasons,
+    }
+}
+
+fn is_safe_table_identifier(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+}
+
+fn resolve_effective_dsn(base_dir: &Path, db: &DatabaseConfig) -> Result<String> {
+    let raw_dsn = resolve_dsn(db)?;
+    let engine = db.engine.to_ascii_lowercase();
+    if matches!(engine.as_str(), "sqlite" | "sqlite3") {
+        let p = Path::new(&raw_dsn);
+        if p.is_absolute() {
+            Ok(raw_dsn)
+        } else {
+            Ok(base_dir.join(p).to_string_lossy().to_string())
+        }
+    } else {
+        Ok(raw_dsn)
+    }
+}
+
+/// Execute a permission-checked read-only SQL query against `db`.
+pub fn run_db_query(base_dir: &Path, db: &DatabaseConfig, sql: &str) -> Result<DbQueryResult> {
+    let decision = evaluate_db_permission(db, DbOperation::Query, Some(sql), &[]);
+    if !decision.allowed {
+        anyhow::bail!(
+            "DB query denied on '{}': {}",
+            db.name,
+            decision.reasons.join("; ")
+        );
+    }
+
+    let engine = db.engine.to_ascii_lowercase();
+    let effective_dsn = resolve_effective_dsn(base_dir, db)?;
+    let inv = build_cli_invocation(&engine, &effective_dsn, sql)?;
+    let out = execute_invocation(&inv)?;
+    if !out.status.success() {
+        let err_txt = crate::scanner::decode_bytes_lossy(&out.stderr);
+        anyhow::bail!("DB query failed on '{}': {}", db.name, err_txt.trim());
+    }
+
+    let raw_output = crate::scanner::decode_bytes_lossy(&out.stdout);
+    let max_rows = db.permissions.max_rows.max(1);
+    let (mut rows, truncated) = if matches!(engine.as_str(), "sqlite" | "sqlite3") {
+        let trimmed = raw_output.trim();
+        if trimmed.is_empty() {
+            (Vec::new(), false)
+        } else {
+            let parsed: Vec<serde_json::Value> = serde_json::from_str(trimmed)
+                .unwrap_or_else(|_| {
+                    trimmed
+                        .lines()
+                        .map(|l| serde_json::Value::String(l.to_string()))
+                        .collect()
+                });
+            let trunc = parsed.len() > max_rows;
+            (parsed, trunc)
+        }
+    } else {
+        let lines: Vec<serde_json::Value> = raw_output
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::Value::String(l.to_string()))
+            .collect();
+        let trunc = lines.len() > max_rows;
+        (lines, trunc)
+    };
+    rows.truncate(max_rows);
+
+    Ok(DbQueryResult {
+        database: db.name.clone(),
+        engine,
+        row_count: rows.len(),
+        truncated,
+        rows,
+        raw_output: raw_output.into_owned(),
+    })
+}
+
+fn diff_table_rows(
+    table: &str,
+    before: &[serde_json::Value],
+    after: &[serde_json::Value],
+) -> DbDryRunTableDiff {
+    let before_has_id = before
+        .first()
+        .and_then(|v| v.as_object())
+        .is_some_and(|m| m.contains_key("id"));
+    let after_has_id = after
+        .first()
+        .and_then(|v| v.as_object())
+        .is_some_and(|m| m.contains_key("id"));
+
+    let mut inserted = Vec::new();
+    let mut deleted = Vec::new();
+    let mut modified = Vec::new();
+
+    if before_has_id && after_has_id && (!before.is_empty() || !after.is_empty()) {
+        let mut bmap = std::collections::BTreeMap::<String, (usize, &serde_json::Value)>::new();
+        for (idx, row) in before.iter().enumerate() {
+            if let Some(id_val) = row.get("id") {
+                bmap.insert(id_val.to_string(), (idx, row));
+            }
+        }
+        let mut seen = std::collections::BTreeSet::<String>::new();
+        for row in after {
+            if let Some(id_val) = row.get("id") {
+                let key = id_val.to_string();
+                seen.insert(key.clone());
+                if let Some((bidx, brow)) = bmap.get(&key) {
+                    if *brow != row {
+                        let mut changed_columns = Vec::new();
+                        if let (Some(bo), Some(ao)) = (brow.as_object(), row.as_object()) {
+                            for (k, av) in ao {
+                                if bo.get(k) != Some(av) {
+                                    changed_columns.push(k.clone());
+                                }
+                            }
+                            for k in bo.keys() {
+                                if !ao.contains_key(k) && !changed_columns.contains(k) {
+                                    changed_columns.push(k.clone());
+                                }
+                            }
+                        }
+                        modified.push(DbRowChange {
+                            row_index: *bidx,
+                            before: (*brow).clone(),
+                            after: row.clone(),
+                            changed_columns,
+                        });
+                    }
+                } else {
+                    inserted.push(row.clone());
+                }
+            } else {
+                inserted.push(row.clone());
+            }
+        }
+        for (k, (_, brow)) in bmap {
+            if !seen.contains(&k) {
+                deleted.push(brow.clone());
+            }
+        }
+    } else {
+        let common = before.len().min(after.len());
+        for idx in 0..common {
+            if before[idx] != after[idx] {
+                let mut changed_columns = Vec::new();
+                if let (Some(bo), Some(ao)) = (before[idx].as_object(), after[idx].as_object()) {
+                    for (k, av) in ao {
+                        if bo.get(k) != Some(av) {
+                            changed_columns.push(k.clone());
+                        }
+                    }
+                }
+                modified.push(DbRowChange {
+                    row_index: idx,
+                    before: before[idx].clone(),
+                    after: after[idx].clone(),
+                    changed_columns,
+                });
+            }
+        }
+        if after.len() > common {
+            inserted.extend(after[common..].iter().cloned());
+        }
+        if before.len() > common {
+            deleted.extend(before[common..].iter().cloned());
+        }
+    }
+
+    DbDryRunTableDiff {
+        table: table.to_string(),
+        before_count: before.len(),
+        after_count: after.len(),
+        inserted,
+        deleted,
+        modified,
+    }
+}
+
+/// Extract JSON arrays emitted after a marker string in sqlite3 `.mode json` output.
+/// Empty SELECT results produce no output in sqlite3 `.mode json`, so if the next
+/// JSON array itself contains a `_jujilin_marker`, return an empty Vec.
+fn parse_sqlite_marked_rows(stdout: &str, marker: &str) -> Vec<serde_json::Value> {
+    let needle = format!("\"{marker}\"");
+    let Some(pos) = stdout.find(&needle) else {
+        return Vec::new();
+    };
+    let after_marker = &stdout[pos..];
+    let Some(end_marker_arr) = after_marker.find(']') else {
+        return Vec::new();
+    };
+    let rest = after_marker[end_marker_arr + 1..].trim_start();
+    if !rest.starts_with('[') {
+        return Vec::new();
+    }
+    let Some(end_arr) = rest.find(']') else {
+        return Vec::new();
+    };
+    let slice = &rest[..=end_arr];
+    if slice.contains("_jujilin_marker") {
+        return Vec::new();
+    }
+    serde_json::from_str::<Vec<serde_json::Value>>(slice).unwrap_or_default()
+}
+
+/// Execute a candidate SQL statement inside an explicit transaction (`BEGIN ... ROLLBACK`),
+/// capturing before/after row snapshots across watched tables (including trigger/FK side effects).
+pub fn run_db_dry_run(
+    base_dir: &Path,
+    db: &DatabaseConfig,
+    sql: &str,
+    watch_tables: &[String],
+) -> Result<DbDryRunReport> {
+    let decision = evaluate_db_permission(db, DbOperation::DryRun, Some(sql), watch_tables);
+    if !decision.allowed {
+        anyhow::bail!(
+            "DB dry-run denied on '{}': {}",
+            db.name,
+            decision.reasons.join("; ")
+        );
+    }
+
+    let tables: Vec<String> = if watch_tables.is_empty() {
+        decision.touched_tables.clone()
+    } else {
+        watch_tables
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect()
+    };
+    if tables.is_empty() {
+        anyhow::bail!("Dry-run requires at least one watched table (pass --watch-table <table>).");
+    }
+    for t in &tables {
+        if !is_safe_table_identifier(t) {
+            anyhow::bail!("Unsafe table identifier '{t}' in dry-run.");
+        }
+    }
+
+    let engine = db.engine.to_ascii_lowercase();
+    let effective_dsn = resolve_effective_dsn(base_dir, db)?;
+    let max_rows = db.permissions.max_rows.max(1);
+    let candidate = sql.trim().trim_end_matches(';');
+
+    let mut warnings = Vec::new();
+    if decision.sql_kind == "stored_proc" {
+        warnings.push(
+            "Stored procedures may perform implicit commits or external side effects that cannot be rolled back."
+                .to_string(),
+        );
+    }
+
+    let table_diffs = match engine.as_str() {
+        "sqlite" | "sqlite3" => {
+            let mut script = String::new();
+            script.push_str(".bail on\n");
+            script.push_str("PRAGMA foreign_keys = ON;\n");
+            script.push_str("BEGIN IMMEDIATE;\n");
+            script.push_str(".mode json\n");
+            for t in &tables {
+                script.push_str(&format!(
+                    "SELECT '__JUJILIN_BEFORE_{t}__' AS _jujilin_marker;\nSELECT * FROM {t} LIMIT {max_rows};\n"
+                ));
+            }
+            script.push_str(candidate);
+            script.push_str(";\n");
+            for t in &tables {
+                script.push_str(&format!(
+                    "SELECT '__JUJILIN_AFTER_{t}__' AS _jujilin_marker;\nSELECT * FROM {t} LIMIT {max_rows};\n"
+                ));
+            }
+            script.push_str("ROLLBACK;\n");
+
+            let inv = DbInvocation {
+                program: "sqlite3".to_string(),
+                args: vec![effective_dsn],
+                env_overrides: Vec::new(),
+                stdin_sql: Some(script),
+            };
+            let out = execute_invocation(&inv)?;
+            if !out.status.success() {
+                let err_txt = crate::scanner::decode_bytes_lossy(&out.stderr);
+                anyhow::bail!(
+                    "SQLite dry-run failed (transaction rolled back): {}",
+                    err_txt.trim()
+                );
+            }
+            let stdout = crate::scanner::decode_bytes_lossy(&out.stdout);
+            tables
+                .iter()
+                .map(|t| {
+                    let before = parse_sqlite_marked_rows(&stdout, &format!("__JUJILIN_BEFORE_{t}__"));
+                    let after = parse_sqlite_marked_rows(&stdout, &format!("__JUJILIN_AFTER_{t}__"));
+                    diff_table_rows(t, &before, &after)
+                })
+                .collect()
+        }
+        "postgres" | "postgresql" | "pg" => {
+            let mut script = String::new();
+            script.push_str("\\set ON_ERROR_STOP on\n");
+            script.push_str("BEGIN;\n");
+            for t in &tables {
+                script.push_str(&format!(
+                    "SELECT '__JUJILIN_BEFORE_{t}__';\nSELECT row_to_json(t) FROM {t} t LIMIT {max_rows};\n"
+                ));
+            }
+            script.push_str(candidate);
+            script.push_str(";\n");
+            for t in &tables {
+                script.push_str(&format!(
+                    "SELECT '__JUJILIN_AFTER_{t}__';\nSELECT row_to_json(t) FROM {t} t LIMIT {max_rows};\n"
+                ));
+            }
+            script.push_str("ROLLBACK;\n");
+
+            let inv = DbInvocation {
+                program: "psql".to_string(),
+                args: vec![effective_dsn, "-At".to_string(), "-v".to_string(), "ON_ERROR_STOP=1".to_string()],
+                env_overrides: Vec::new(),
+                stdin_sql: Some(script),
+            };
+            let out = execute_invocation(&inv)?;
+            if !out.status.success() {
+                let err_txt = crate::scanner::decode_bytes_lossy(&out.stderr);
+                anyhow::bail!(
+                    "Postgres dry-run failed (transaction rolled back): {}",
+                    err_txt.trim()
+                );
+            }
+            let stdout = crate::scanner::decode_bytes_lossy(&out.stdout);
+            let collect_after = |marker: &str| -> Vec<serde_json::Value> {
+                let mut active = false;
+                let mut rows = Vec::new();
+                for line in stdout.lines() {
+                    let tr = line.trim();
+                    if tr == marker {
+                        active = true;
+                        continue;
+                    }
+                    if active && tr.starts_with("__JUJILIN_") {
+                        break;
+                    }
+                    if active && tr.starts_with('{')
+                        && let Ok(v) = serde_json::from_str::<serde_json::Value>(tr)
+                    {
+                        rows.push(v);
+                    }
+                }
+                rows
+            };
+            tables
+                .iter()
+                .map(|t| {
+                    let before = collect_after(&format!("__JUJILIN_BEFORE_{t}__"));
+                    let after = collect_after(&format!("__JUJILIN_AFTER_{t}__"));
+                    diff_table_rows(t, &before, &after)
+                })
+                .collect()
+        }
+        other => anyhow::bail!(
+            "Shadow transaction dry-run currently supports sqlite and postgres (got '{other}')."
+        ),
+    };
+
+    Ok(DbDryRunReport {
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        database: db.name.clone(),
+        engine,
+        sql: candidate.to_string(),
+        rolled_back: true,
+        watched_tables: tables,
+        table_diffs,
+        warnings,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -789,5 +1516,46 @@ mod tests {
         assert!(objs.iter().any(|o| o.kind == "foreign_key" && o.definition.contains("CASCADE")));
         assert!(objs.iter().any(|o| o.kind == "trigger" && o.name == "trg_orders_upd"));
         assert!(objs.iter().any(|o| o.kind == "view" && o.name == "v_orders"));
+    }
+
+    #[test]
+    fn evaluates_granular_db_permissions() {
+        let mut db = DatabaseConfig {
+            name: "erp_stage".to_string(),
+            engine: "sqlite".to_string(),
+            dsn: Some("stage.db".to_string()),
+            dsn_env: None,
+            schemas: Vec::new(),
+            permissions: crate::config::DatabasePermissions::default(),
+        };
+
+        // Default read_only allows SELECT, blocks DML/DDL/COMMIT/dry-run.
+        assert!(evaluate_db_permission(&db, DbOperation::Inspect, None, &[]).allowed);
+        assert!(evaluate_db_permission(&db, DbOperation::Query, Some("SELECT * FROM orders"), &[]).allowed);
+        assert!(!evaluate_db_permission(&db, DbOperation::Query, Some("UPDATE orders SET total = 0"), &[]).allowed);
+        assert!(!evaluate_db_permission(&db, DbOperation::Query, Some("DROP TABLE orders"), &[]).allowed);
+        assert!(!evaluate_db_permission(&db, DbOperation::DryRun, Some("UPDATE orders SET total = 0"), &[]).allowed);
+
+        // denied_tables blocks even SELECT.
+        db.permissions.denied_tables = vec!["payroll".to_string()];
+        assert!(!evaluate_db_permission(&db, DbOperation::Query, Some("SELECT * FROM payroll"), &[]).allowed);
+        assert!(!evaluate_db_permission(&db, DbOperation::Query, Some("SELECT * FROM dbo.payroll"), &[]).allowed);
+
+        // dry_run_rollback allows DML dry-run when allow_dry_run + allow_dml, still blocks COMMIT & DDL.
+        db.permissions.access_mode = "dry_run_rollback".to_string();
+        db.permissions.allow_dry_run = true;
+        db.permissions.allow_dml = true;
+        assert!(evaluate_db_permission(&db, DbOperation::DryRun, Some("UPDATE orders SET status = 'paid'"), &[]).allowed);
+        assert!(!evaluate_db_permission(&db, DbOperation::DryRun, Some("UPDATE orders SET status='x'; COMMIT;"), &[]).allowed);
+        assert!(!evaluate_db_permission(&db, DbOperation::DryRun, Some("DROP TABLE orders"), &[]).allowed);
+
+        // deny blocks everything including Inspect.
+        db.permissions.access_mode = "deny".to_string();
+        assert!(!evaluate_db_permission(&db, DbOperation::Inspect, None, &[]).allowed);
+
+        // metadata_only allows Inspect, blocks Query.
+        db.permissions.access_mode = "metadata_only".to_string();
+        assert!(evaluate_db_permission(&db, DbOperation::Inspect, None, &[]).allowed);
+        assert!(!evaluate_db_permission(&db, DbOperation::Query, Some("SELECT 1"), &[]).allowed);
     }
 }

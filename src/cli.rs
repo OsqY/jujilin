@@ -432,6 +432,37 @@ pub enum Commands {
         action: WorktreeAction,
     },
 
+    /// Start a local stdio MCP Context Oracle server for AI coding agents
+    Mcp {
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+
+    /// Index, search, and prune institutional tribal-knowledge memory from approved runs
+    Memory {
+        #[command(subcommand)]
+        action: MemoryAction,
+    },
+
+    /// Manage shadow-git flight-recorder checkpoints (without touching HEAD or branches)
+    Checkpoint {
+        #[command(subcommand)]
+        action: CheckpointAction,
+    },
+
+    /// Rewind working-tree files to a prior shadow-git checkpoint (saves a safety snapshot first)
+    Rewind {
+        /// Checkpoint step number to restore
+        step: usize,
+        /// Run ID (defaults to active run)
+        #[arg(long)]
+        run: Option<String>,
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+
     /// Lifecycle hook gate handlers
     Gate {
         #[command(subcommand)]
@@ -742,6 +773,95 @@ pub enum DbAction {
         refresh: bool,
 
         /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Show configured database access permissions and table policies
+    Permissions {
+        /// Filter to a single database name
+        #[arg(long)]
+        db: Option<String>,
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Execute a permission-checked read-only SQL query against a configured database
+    Query {
+        /// Configured database name in jujilin.yaml
+        #[arg(long)]
+        db: String,
+        /// SQL query to execute
+        #[arg(long)]
+        sql: String,
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Execute a candidate SQL statement inside BEGIN...ROLLBACK and capture before/after row diffs
+    DryRun {
+        /// Configured database name in jujilin.yaml
+        #[arg(long)]
+        db: String,
+        /// Candidate SQL statement to dry-run
+        #[arg(long)]
+        sql: String,
+        /// Table(s) to snapshot before and after (include trigger-updated / FK tables)
+        #[arg(long = "watch-table")]
+        watch_tables: Vec<String>,
+        /// Run ID to attach db-dry-run.json to (defaults to active run)
+        #[arg(long)]
+        run: Option<String>,
+        /// Project root directory (defaults to current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MemoryAction {
+    /// Index all approved runs into .jujilin/memory.json
+    Sync {
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Search tribal-knowledge memory by symbols, files, or modules
+    Query {
+        #[arg(long = "symbol")]
+        symbols: Vec<String>,
+        #[arg(long = "file")]
+        files: Vec<String>,
+        #[arg(long = "module")]
+        modules: Vec<String>,
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Remove one run (or all entries) from .jujilin/memory.json
+    Prune {
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CheckpointAction {
+    /// Snapshot the current working tree into an isolated shadow git ref
+    Save {
+        /// Short label describing this checkpoint
+        #[arg(long, default_value = "manual")]
+        label: String,
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// List recorded shadow checkpoints for the active/specified run
+    List {
+        #[arg(long)]
+        run: Option<String>,
         #[arg(long)]
         dir: Option<PathBuf>,
     },

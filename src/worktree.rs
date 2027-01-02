@@ -74,6 +74,8 @@ pub fn parse_worktrees_porcelain(raw: &str) -> Vec<WorktreeEntry> {
             cur_branch = b.strip_prefix("refs/heads/").unwrap_or(b).to_string();
         } else if trimmed == "detached" {
             cur_branch = "detached".to_string();
+        } else if trimmed == "bare" {
+            cur_branch = "bare".to_string();
         }
     }
     flush(&mut entries, &mut cur_path, &mut cur_head, &mut cur_branch);
@@ -296,4 +298,55 @@ pub fn clean_worktree(root: &Path, task: &str, force: bool) -> Result<PathBuf> {
         );
     }
     Ok(wt_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_worktrees_porcelain_handles_main_linked_detached_and_bare() {
+        let raw = "\
+worktree /repo/main
+HEAD 1111111122222222333333334444444455555555
+branch refs/heads/main
+
+worktree /repo/.jujilin/worktrees/fix-tax
+HEAD aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee
+branch refs/heads/jujilin/fix-tax
+
+worktree /repo/.jujilin/worktrees/spike
+HEAD 9999999988888888777777776666666655555555
+detached
+
+worktree /repo/bare.git
+bare
+";
+        let entries = parse_worktrees_porcelain(raw);
+        assert_eq!(entries.len(), 4);
+
+        assert!(entries[0].is_main);
+        assert_eq!(entries[0].head, "11111111");
+        assert_eq!(entries[0].branch, "main");
+
+        assert!(!entries[1].is_main);
+        assert_eq!(entries[1].head, "aaaaaaaa");
+        assert_eq!(entries[1].branch, "jujilin/fix-tax");
+
+        assert!(!entries[2].is_main);
+        assert_eq!(entries[2].head, "99999999");
+        assert_eq!(entries[2].branch, "detached");
+
+        assert!(!entries[3].is_main);
+        assert_eq!(entries[3].head, "");
+        assert_eq!(entries[3].branch, "bare");
+    }
+
+    #[test]
+    fn sanitize_task_name_replaces_unsafe_chars() {
+        assert_eq!(
+            sanitize_task_name("  fix/tax & order #12 "),
+            "fix-tax---order--12"
+        );
+    }
 }

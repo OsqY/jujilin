@@ -81,13 +81,25 @@ external_projects: []
 #   role: "Token validation & session contract consumer"
 #   coupling: ["http:/api/session", "event:user.updated"]
 
-# Optional live read-only database introspection (`jujilin db inspect`).
+# Optional live database introspection, permissioned queries, and shadow dry-runs.
 # Prefer `dsn_env` so credentials are never written to config or reports.
 databases: []
-# - name: "erp_prod_ro"
+# - name: "erp_staging"
 #   engine: "postgres"           # sqlite | postgres | mysql | mssql | oracle
 #   dsn_env: "JUJILIN_DB_DSN"
 #   schemas: ["public"]
+#   permissions:
+#     access_mode: "read_only"   # deny | metadata_only | read_only | dry_run_rollback | read_write
+#     allow_select: true
+#     allow_dry_run: false       # set true ONLY on staging/dev DBs for `jujilin db dry-run`
+#     allow_dml: false           # INSERT/UPDATE/DELETE (inside ROLLBACK for dry_run_rollback)
+#     allow_ddl: false           # DROP/ALTER/CREATE/TRUNCATE
+#     allow_stored_proc_exec: false
+#     allowed_tables: []         # empty = all tables not in denied_tables
+#     denied_tables: ["users", "secrets", "payroll"]
+#     max_rows: 100
+#     timeout_secs: 15
+#     require_approval_for_write: true
 
 # Module topology (optional). Entities become default blast-radius scan symbols.
 modules: {}

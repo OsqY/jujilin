@@ -985,6 +985,105 @@ footer.footer {
   }
 }
 
+/* ---------- Interactive Blast-Radius Graph ---------- */
+
+.blast-graph-wrap {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+  padding: 10px;
+}
+
+.blast-graph-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.blast-graph-svg {
+  width: 100%;
+  height: auto;
+  max-height: 440px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.graph-edge {
+  stroke: var(--border);
+  stroke-width: 1.8;
+  transition: stroke 0.15s ease, opacity 0.15s ease;
+}
+
+.graph-edge.highlighted {
+  stroke: var(--primary);
+  stroke-width: 2.8;
+  opacity: 1;
+}
+
+.graph-edge.dimmed {
+  opacity: 0.25;
+}
+
+.graph-node {
+  cursor: pointer;
+}
+
+.graph-node rect {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1.6;
+  transition: stroke 0.15s ease, fill 0.15s ease;
+}
+
+.graph-node text {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.graph-node-center rect {
+  fill: var(--primary);
+  stroke: var(--primary);
+}
+
+.graph-node-center text {
+  fill: var(--on-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.graph-node-code rect {
+  stroke: var(--info);
+}
+
+.graph-node-db rect {
+  stroke: var(--warn);
+}
+
+.graph-node-external rect {
+  stroke: var(--accent);
+}
+
+.graph-node:hover rect,
+.graph-node.selected rect {
+  stroke-width: 2.8;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.18));
+}
+
+.graph-inspector {
+  margin-top: 8px;
+  font-size: 0.84rem;
+  padding: 6px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
 /* ---------- Focus Accessibility ---------- */
 
 button:focus-visible,

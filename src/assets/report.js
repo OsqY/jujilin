@@ -158,7 +158,13 @@
     });
 
     document.querySelectorAll('.toc-link').forEach((link) => {
-      link.classList.toggle('active', link.getAttribute('data-nav-chapter') === id);
+      const isActive = link.getAttribute('data-nav-chapter') === id;
+      link.classList.toggle('active', isActive);
+      if (isActive) {
+        link.setAttribute('aria-current', 'page');
+      } else {
+        link.removeAttribute('aria-current');
+      }
     });
 
     if (prevBtn && prevTitleEl) {
@@ -262,6 +268,7 @@
     }
   }
   initFromHash();
+  window.addEventListener('hashchange', initFromHash);
 
   // ---------- Impact Matrix Search Filter ----------
   const impactFilter = document.getElementById('impact-filter');
@@ -277,9 +284,13 @@
 
   // ---------- Edge Case Status Pills ----------
   document.querySelectorAll('[data-edge-filter]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', btn.classList.contains('active') ? 'true' : 'false');
     btn.addEventListener('click', () => {
-      document.querySelectorAll('[data-edge-filter]').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
+      document.querySelectorAll('[data-edge-filter]').forEach((b) => {
+        const isCurrent = b === btn;
+        b.classList.toggle('active', isCurrent);
+        b.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+      });
       const status = btn.getAttribute('data-edge-filter');
       document.querySelectorAll('[data-edge-card]').forEach((card) => {
         const cardStatus = card.getAttribute('data-edge-status');
@@ -290,9 +301,16 @@
 
   // ---------- Diff Collapse Toggles & Toolbar ----------
   document.querySelectorAll('[data-diff-toggle]').forEach((btn) => {
+    const card = btn.closest('.diff-file');
+    if (card) {
+      btn.setAttribute('aria-expanded', card.classList.contains('collapsed') ? 'false' : 'true');
+    }
     btn.addEventListener('click', () => {
-      const card = btn.closest('.diff-file');
-      if (card) card.classList.toggle('collapsed');
+      const targetCard = btn.closest('.diff-file');
+      if (targetCard) {
+        const collapsed = targetCard.classList.toggle('collapsed');
+        btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      }
     });
   });
 
@@ -301,7 +319,7 @@
     diffFilter.addEventListener('input', () => {
       const q = diffFilter.value.trim().toLowerCase();
       document.querySelectorAll('[data-diff-file]').forEach((card) => {
-        const p = card.getAttribute('data-diff-path') || '';
+        const p = (card.getAttribute('data-diff-path') || '').toLowerCase();
         card.style.display = !q || p.includes(q) ? '' : 'none';
       });
     });
@@ -325,14 +343,20 @@
   const expandAllBtn = document.getElementById('diff-expand-all');
   if (expandAllBtn) {
     expandAllBtn.addEventListener('click', () => {
-      document.querySelectorAll('[data-diff-file]').forEach((c) => c.classList.remove('collapsed'));
+      document.querySelectorAll('[data-diff-file]').forEach((c) => {
+        c.classList.remove('collapsed');
+        c.querySelectorAll('[data-diff-toggle]').forEach((btn) => btn.setAttribute('aria-expanded', 'true'));
+      });
     });
   }
 
   const collapseAllBtn = document.getElementById('diff-collapse-all');
   if (collapseAllBtn) {
     collapseAllBtn.addEventListener('click', () => {
-      document.querySelectorAll('[data-diff-file]').forEach((c) => c.classList.add('collapsed'));
+      document.querySelectorAll('[data-diff-file]').forEach((c) => {
+        c.classList.add('collapsed');
+        c.querySelectorAll('[data-diff-toggle]').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+      });
     });
   }
 
@@ -424,6 +448,51 @@
       box.addEventListener('change', () => {
         state[id] = box.checked;
         try { localStorage.setItem(key, JSON.stringify(state)); } catch (_) {}
+      });
+    });
+  }
+
+  // ---------- Interactive Blast-Radius SVG Graph ----------
+  const graphRoot = document.getElementById('blast-graph');
+  if (graphRoot) {
+    const viewport = document.getElementById('blast-graph-viewport');
+    const inspector = document.getElementById('blast-graph-inspector');
+    let zoom = 1;
+    const applyZoom = () => {
+      if (viewport) {
+        viewport.setAttribute('transform', 'translate(' + (450 * (1 - zoom)) + ' ' + (210 * (1 - zoom)) + ') scale(' + zoom + ')');
+      }
+    };
+    const zIn = document.getElementById('graph-zoom-in');
+    const zOut = document.getElementById('graph-zoom-out');
+    const zReset = document.getElementById('graph-zoom-reset');
+    if (zIn) zIn.addEventListener('click', () => { zoom = Math.min(2.2, zoom + 0.2); applyZoom(); });
+    if (zOut) zOut.addEventListener('click', () => { zoom = Math.max(0.6, zoom - 0.2); applyZoom(); });
+    if (zReset) zReset.addEventListener('click', () => { zoom = 1; applyZoom(); });
+
+    const selectNode = (node) => {
+      const id = node.getAttribute('data-node-id') || '';
+      graphRoot.querySelectorAll('.graph-node').forEach((n) => n.classList.toggle('selected', n === node));
+      graphRoot.querySelectorAll('.graph-edge').forEach((edge) => {
+        const connected = edge.getAttribute('data-edge-from') === id || edge.getAttribute('data-edge-to') === id;
+        edge.classList.toggle('highlighted', connected);
+        edge.classList.toggle('dimmed', !connected);
+      });
+      if (inspector) {
+        const lbl = node.getAttribute('data-node-label') || id;
+        const meta = node.getAttribute('data-node-meta') || '';
+        inspector.textContent = meta ? (lbl + ' — ' + meta) : lbl;
+        inspector.classList.remove('muted');
+      }
+    };
+
+    graphRoot.querySelectorAll('.graph-node').forEach((node) => {
+      node.addEventListener('click', () => selectNode(node));
+      node.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectNode(node);
+        }
       });
     });
   }

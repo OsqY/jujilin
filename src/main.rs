@@ -4,17 +4,20 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use jujilin::cli::{
-    AuditAction, CacheAction, CiAction, Cli, Commands, DbAction, GateCommand, GitAction,
-    RecordAction, ScopeAction, SnapshotAction, Stage, WorktreeAction,
+    AuditAction, CacheAction, CheckpointAction, CiAction, Cli, Commands, DbAction, GateCommand,
+    GitAction, MemoryAction, RecordAction, ScopeAction, SnapshotAction, Stage, WorktreeAction,
 };
-use jujilin::config::{CONFIG_FILENAME, DatabaseConfig, JujilinConfig, find_project_root};
+use jujilin::config::{
+    CONFIG_FILENAME, DatabaseConfig, DatabasePermissions, JujilinConfig, find_project_root,
+};
 use jujilin::state::{
     Approval, Dossier, EdgeCase, EvidenceItem, ExternalImpact, ExternalProjectEntry, RenderMeta,
     Scope, WorkflowStep, compute_run_hash, resolve_external_spec,
 };
 use jujilin::{
-    audit, branding, brief, cache, ci, db, diff, doctor, gate, git_policy, i18n, installer, portal,
-    renderer, risk, scanner, schema, setup, state, tui, updater, verify, worktree,
+    audit, branding, brief, cache, checkpoint, ci, db, diff, doctor, gate, git_policy, i18n,
+    installer, mcp, memory, portal, renderer, risk, scanner, schema, setup, state, tui, updater,
+    verify, worktree,
 };
 
 fn main() {
@@ -382,6 +385,16 @@ fn run(cli: Cli) -> Result<()> {
                     );
                     let guidelines = config.resolve_guidelines(&scope);
                     brief::append_guidelines_section(&mut md, &guidelines, lang);
+                    let memories = memory::query_memory(
+                        &root,
+                        &scope.symbols,
+                        &[],
+                        &scope.modules,
+                        Some(&run_id),
+                        5,
+                    )
+                    .unwrap_or_default();
+                    brief::append_memory_section(&mut md, &memories);
                     let path = briefs_dir.join(format!("{name}.md"));
                     fs::write(&path, md)?;
                     println!("  + {}", path.display());
@@ -675,23 +688,38 @@ fn run(cli: Cli) -> Result<()> {
             let theme = i18n::resolve_theme(cli_theme.as_deref(), config.branding.as_ref());
 
             let guidelines = config.resolve_guidelines(&scope);
-            let html = renderer::render_html(&renderer::RenderContext {
-                scope: &scope,
-                dossier: &dossier,
-                blast: blast.as_ref(),
-                live_db: live_db.as_ref(),
-                audit: audit_report.as_ref(),
-                diffs: &diff_bundle,
-                snapshots: &snapshots,
-                branding: &resolved_branding,
-                stage,
-                dossier_sha: &dossier_hash,
-                approval: approval.as_ref(),
-                config_project_name: &config.display_project_name(&root),
-                guidelines: &guidelines,
-                lang,
-                theme,
-            });
+            let dry_run: Option<db::DbDryRunReport> =
+                state::read_optional_json(&run_dir.join("db-dry-run.json"))?;
+            let memories = memory::query_memory(
+                &root,
+                &scope.symbols,
+                &dossier.proposed_fix.files_to_modify,
+                &scope.modules,
+                Some(&run_id),
+                5,
+            )
+            .unwrap_or_default();
+            let html = renderer::render_html_with_extras(
+                &renderer::RenderContext {
+                    scope: &scope,
+                    dossier: &dossier,
+                    blast: blast.as_ref(),
+                    live_db: live_db.as_ref(),
+                    audit: audit_report.as_ref(),
+                    diffs: &diff_bundle,
+                    snapshots: &snapshots,
+                    branding: &resolved_branding,
+                    stage,
+                    dossier_sha: &dossier_hash,
+                    approval: approval.as_ref(),
+                    config_project_name: &config.display_project_name(&root),
+                    guidelines: &guidelines,
+                    lang,
+                    theme,
+                },
+                dry_run.as_ref(),
+                &memories,
+            );
 
             let out_path = out.unwrap_or_else(|| match stage {
                 Stage::PreEdit => run_dir.join("01-pre-edit-review.html"),
@@ -781,6 +809,7 @@ fn run(cli: Cli) -> Result<()> {
                 note: note.unwrap_or_default(),
             };
             state::write_json(&run_dir.join("approval.json"), &approval)?;
+            let _ = memory::index_run(&root, &run_id);
 
             println!("Approved run '{run_id}' (sha: {})", &actual_hash[..12]);
             println!("  by: {}", approval.approved_by);
@@ -1007,6 +1036,7 @@ fn run(cli: Cli) -> Result<()> {
                         dsn,
                         dsn_env,
                         schemas,
+                        permissions: DatabasePermissions::default(),
                     });
                 }
                 if targets.is_empty() {
@@ -1034,6 +1064,91 @@ fn run(cli: Cli) -> Result<()> {
                     eprintln!("warning: {w}");
                 }
                 println!("  saved: {}", run_dir.join("db-objects.json").display());
+                Ok(())
+            }
+            DbAction::Permissions { db: db_filter, dir } => {
+                let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
+                let matched: Vec<&DatabaseConfig> = config
+                    .databases
+                    .iter()
+                    .filter(|d| db_filter.as_deref().is_none_or(|f| f == d.name))
+                    .collect();
+                if matched.is_empty() {
+                    println!("No matching databases configured in {CONFIG_FILENAME}.");
+                    return Ok(());
+                }
+                for d in matched {
+                    let p = &d.permissions;
+                    println!(
+                        "{} ({}) mode={} select={} dry_run={} dml={} ddl={} sp_exec={} max_rows={} timeout={}s",
+                        d.name,
+                        d.engine,
+                        p.access_mode,
+                        p.allow_select,
+                        p.allow_dry_run,
+                        p.allow_dml,
+                        p.allow_ddl,
+                        p.allow_stored_proc_exec,
+                        p.max_rows,
+                        p.timeout_secs
+                    );
+                    if !p.allowed_tables.is_empty() {
+                        println!("  allowed_tables: {}", p.allowed_tables.join(", "));
+                    }
+                    if !p.denied_tables.is_empty() {
+                        println!("  denied_tables:  {}", p.denied_tables.join(", "));
+                    }
+                }
+                Ok(())
+            }
+            DbAction::Query { db: db_name, sql, dir } => {
+                let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
+                let db_cfg = config
+                    .databases
+                    .iter()
+                    .find(|d| d.name == db_name)
+                    .with_context(|| format!("Database '{db_name}' not found in {CONFIG_FILENAME}"))?;
+                let res = db::run_db_query(&root, db_cfg, &sql)?;
+                println!("{}", serde_json::to_string_pretty(&res)?);
+                Ok(())
+            }
+            DbAction::DryRun {
+                db: db_name,
+                sql,
+                watch_tables,
+                run,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let config = JujilinConfig::load_optional(&root)?;
+                let db_cfg = config
+                    .databases
+                    .iter()
+                    .find(|d| d.name == db_name)
+                    .with_context(|| format!("Database '{db_name}' not found in {CONFIG_FILENAME}"))?;
+                let report = db::run_db_dry_run(&root, db_cfg, &sql, &watch_tables)?;
+                if let Ok(run_id) = resolve_run_id(&root, run) {
+                    let out = state::run_dir(&root, &run_id).join("db-dry-run.json");
+                    state::write_json(&out, &report)?;
+                    println!("  saved: {}", out.display());
+                }
+                println!(
+                    "Dry-run complete on '{}' (rolled_back={}):",
+                    report.database, report.rolled_back
+                );
+                for td in &report.table_diffs {
+                    println!(
+                        "  {} : rows {} -> {} (+{} ~{} -{})",
+                        td.table,
+                        td.before_count,
+                        td.after_count,
+                        td.inserted.len(),
+                        td.modified.len(),
+                        td.deleted.len()
+                    );
+                }
                 Ok(())
             }
         },
@@ -1803,6 +1918,88 @@ fn run(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+
+        Commands::Mcp { dir } => {
+            let root = resolve_dir(dir)?;
+            mcp::run_stdio_server(&root)
+        }
+
+        Commands::Memory { action } => match action {
+            MemoryAction::Sync { dir } => {
+                let root = resolve_dir(dir)?;
+                let n = memory::sync_all_approved_runs(&root)?;
+                println!("Indexed {n} approved run(s) into {}", memory::memory_path(&root).display());
+                Ok(())
+            }
+            MemoryAction::Query {
+                symbols,
+                files,
+                modules,
+                limit,
+                dir,
+            } => {
+                let root = resolve_dir(dir)?;
+                let hits = memory::query_memory(&root, &symbols, &files, &modules, None, limit)?;
+                if hits.is_empty() {
+                    println!("No matching tribal-knowledge memories found.");
+                } else {
+                    print!("{}", memory::render_memory_markdown(&hits));
+                }
+                Ok(())
+            }
+            MemoryAction::Prune { run, dir } => {
+                let root = resolve_dir(dir)?;
+                let removed = memory::prune_memory(&root, run.as_deref())?;
+                println!("Removed {removed} memory entry(ies).");
+                Ok(())
+            }
+        },
+
+        Commands::Checkpoint { action } => match action {
+            CheckpointAction::Save { label, run, dir } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let cp = checkpoint::save_checkpoint(&root, &run_id, &label)?;
+                println!(
+                    "Saved checkpoint #{} ({}) -> {} ({} file(s))",
+                    cp.step,
+                    cp.label,
+                    cp.ref_name,
+                    cp.files_changed
+                );
+                Ok(())
+            }
+            CheckpointAction::List { run, dir } => {
+                let root = resolve_dir(dir)?;
+                let run_id = resolve_run_id(&root, run)?;
+                let entries = checkpoint::list_checkpoints(&root, &run_id)?;
+                if entries.is_empty() {
+                    println!("No checkpoints recorded for run '{run_id}'.");
+                } else {
+                    for cp in entries {
+                        println!(
+                            "#{:<3} {}  {}  ({})",
+                            cp.step,
+                            &cp.commit_oid[..cp.commit_oid.len().min(8)],
+                            cp.label,
+                            cp.created_at
+                        );
+                    }
+                }
+                Ok(())
+            }
+        },
+
+        Commands::Rewind { step, run, dir } => {
+            let root = resolve_dir(dir)?;
+            let run_id = resolve_run_id(&root, run)?;
+            let cp = checkpoint::rewind_checkpoint(&root, &run_id, step)?;
+            println!(
+                "Rewound working tree to checkpoint #{} ({}) — safety snapshot saved.",
+                cp.step, cp.label
+            );
+            Ok(())
+        }
 
         Commands::Gate { .. } => unreachable!("handled in main"),
     }

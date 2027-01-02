@@ -1,8 +1,13 @@
 # TODO IMPROVEMENTS
 
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 
 Shipped in `v0.7.0`: Isolated Git worktree runs (`jujilin worktree`), Automated diff-risk / churn hotspot / budget gate (`budget:`), Smart module-targeted test execution (`jujilin verify --smart`), Native Claude Code `exit 2` + `stderr` hook protocol (`--protocol claude`), and TUI inline color-coded diffs + edge-case status toggling (`e` / `:ec-status`).
+Shipped in `v0.7.1`: Custom project/module/external-project `guidelines:` rendered across HTML Chapters 1 & 9, Markdown briefs, and TUI `Overview`.
+Shipped in `v0.8.0`: Multi-worktree management inside `jujilin tui` (`7:Worktrees` tab, live switching, Windows Terminal `wt -w 0` tab/split pane launch).
+Shipped in `v0.9.0`:
+- Resilient Release Pipeline (decoupled macOS build, `Swatinem/rust-cache@v2`, Node 24 actions) + Cycle 2 updater/worktree/risk fixes & unit tests.
+- HTML book ARIA/hashchange polish + Granular DB Permissions, Shadow DB Transaction Dry-Run (`BEGIN...ROLLBACK`), Institutional Tribal-Knowledge Memory Graph, Shadow-Git Flight Recorder & `:rewind`, Native Local MCP Server (`jujilin mcp`), and Interactive Zero-CDN SVG Blast-Radius Graph.
 
 ## Pending Changes
 
@@ -50,3 +55,23 @@ Shipped in `v0.7.0`: Isolated Git worktree runs (`jujilin worktree`), Automated 
 - **Why:** Keeps dependencies actively maintained and CI reproducible/secure.
 - **Risk:** Subtle YAML edge-case differences (anchors, multiline strings, null coercion).
 - **Effort:** Low
+
+### 11. Anti-Hollow-Test Diff Mutation Gate (`jujilin verify --mutate`)
+- **Category:** Feature / QA
+- **Flagged by:** QA, Dev Sr, Software Engineer
+- **Source:** Mutation testing for AI-generated code (Stryker, Pitest, augmentcode.com)
+- **What:** Apply targeted, reversible AST/token mutations strictly to the lines changed in the current diff (e.g., flipping `==`/`!=`, `>=`/`>`, inverting boolean guards, removing early returns), re-run `jujilin verify --smart` per mutant inside an isolated temp copy or worktree, and report **Mutant Kill Rate & Surviving Mutants** in the HTML verification book.
+- **Where:** New `src/mutate.rs`, `src/verify.rs`, `src/renderer.rs`, `src/cli.rs`
+- **Why:** Catches "hollow" AI-written tests that mock everything and pass even when the actual business-logic fix is broken.
+- **Risk:** Can be slow if unbudgeted; must remain strictly opt-in (`--mutate`), cap max mutants (e.g., 15), and enforce per-mutant timeouts.
+- **Effort:** High
+
+### 12. Multi-Agent Adversarial Arena & Side-by-Side Comparison (`jujilin arena`)
+- **Category:** Feature / UX
+- **Flagged by:** PM, QA, Software Architect, UX
+- **Source:** Independent blind auditing + isolated multi-worktree workflows (`v0.3` + `v0.8.0`)
+- **What:** Leverage `jujilin`'s multi-worktree engine to orchestrate an optional two-worktree adversarial workflow for `CRITICAL` tasks: Worktree A implements the fix while Worktree B (blind to A's rationale) attempts to write a failing reproduction test that breaks A's patch or produces an independent solution. Surface both worktrees side-by-side in `jujilin tui` (`7:Worktrees`) and render a unified comparison section in the HTML book.
+- **Where:** `src/worktree.rs`, `src/audit.rs`, `src/tui.rs`, `src/renderer.rs`, `src/cli.rs`
+- **Why:** Eliminates confirmation bias on high-stakes legacy ERP changes by pitting an independent red-team check against the implementing agent before human sign-off.
+- **Risk:** Strictly opt-in (only invoked explicitly via `jujilin arena`, never forced on simple bugfixes) to avoid overengineering and extra token cost.
+- **Effort:** High

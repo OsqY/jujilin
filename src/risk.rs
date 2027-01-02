@@ -112,12 +112,13 @@ pub fn assess_diff_risk(
         ));
     }
 
-    let score = (files_changed as u32) * 3
-        + (lines_changed / 50) as u32 * 2
-        + (hotspots.len() as u32) * 15
-        + (sql_findings as u32) * 10
-        + (call_graph_edges as u32) * 3
-        + (budget_violations.len() as u32) * 30;
+    let score = (files_changed as u32)
+        .saturating_mul(3)
+        .saturating_add(((lines_changed / 50) as u32).saturating_mul(2))
+        .saturating_add((hotspots.len() as u32).saturating_mul(15))
+        .saturating_add((sql_findings as u32).saturating_mul(10))
+        .saturating_add((call_graph_edges as u32).saturating_mul(3))
+        .saturating_add((budget_violations.len() as u32).saturating_mul(30));
 
     let recommended_risk = if score >= 60 {
         "CRITICAL"
@@ -139,5 +140,57 @@ pub fn assess_diff_risk(
         budget_violations,
         score,
         recommended_risk,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diff::FileDiff;
+
+    #[test]
+    fn assess_diff_risk_zero_changes_is_low() {
+        let dir = tempfile::tempdir().unwrap();
+        let diffs = DiffBundle::default();
+        let budget = DiffBudgetConfig::default();
+
+        let report = assess_diff_risk(dir.path(), &diffs, None, &budget);
+        assert_eq!(report.score, 0);
+        assert_eq!(report.recommended_risk, "LOW");
+        assert!(report.budget_violations.is_empty());
+    }
+
+    #[test]
+    fn assess_diff_risk_scores_bands_and_budget_violations() {
+        let dir = tempfile::tempdir().unwrap();
+        let make_file = |path: &str| FileDiff {
+            repo: "primary".to_string(),
+            path: path.to_string(),
+            status: "M".to_string(),
+            additions: 50,
+            deletions: 0,
+            hunks: Vec::new(),
+        };
+        let diffs = DiffBundle {
+            files: vec![
+                make_file("src/a.rs"),
+                make_file("src/b.rs"),
+                make_file("src/c.rs"),
+            ],
+            total_additions: 150,
+            total_deletions: 50,
+            diff_sha256: String::new(),
+            has_non_state_changes: true,
+        };
+        let budget = DiffBudgetConfig {
+            max_files: Some(2),
+            max_lines: Some(100),
+            warn_churn_commits: 5,
+        };
+
+        let report = assess_diff_risk(dir.path(), &diffs, None, &budget);
+        assert_eq!(report.budget_violations.len(), 2);
+        assert_eq!(report.score, 77);
+        assert_eq!(report.recommended_risk, "CRITICAL");
     }
 }
