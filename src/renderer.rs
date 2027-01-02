@@ -47,6 +47,181 @@ pub fn escape_html(input: &str) -> String {
     out
 }
 
+/// Format inline backtick code spans (HTML-escaped) inside plain text.
+fn render_inline_prose(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(open) = rest.find('`') {
+        out.push_str(&escape_html(&rest[..open]));
+        let after_open = &rest[open + 1..];
+        if let Some(close) = after_open.find('`') {
+            let code = &after_open[..close];
+            if !code.is_empty() {
+                out.push_str(r#"<code class="inline-code">"#);
+                out.push_str(&escape_html(code));
+                out.push_str("</code>");
+            } else {
+                out.push_str("``");
+            }
+            rest = &after_open[close + 1..];
+        } else {
+            out.push('`');
+            rest = after_open;
+            break;
+        }
+    }
+    out.push_str(&escape_html(rest));
+    out
+}
+
+/// Match a leading numbered list prefix (`1. `, `2) `, etc.) and return the item text.
+fn strip_numbered_prefix(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let digits_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_len == 0 || digits_len > 3 {
+        return None;
+    }
+    let after_digits = &trimmed[digits_len..];
+    let after_delim = after_digits
+        .strip_prefix(". ")
+        .or_else(|| after_digits.strip_prefix(") "))?;
+    Some(after_delim.trim())
+}
+
+/// Match a leading bullet prefix (`- `, `* `, `• `) and return the item text.
+fn strip_bullet_prefix(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("• "))
+        .map(str::trim)
+}
+
+/// Split a single dense line containing inline numbered steps (`1. Foo 2. Bar 3. Baz`)
+/// into separate lines so they render as a readable `<ol>` list.
+fn split_inline_numbered_steps(text: &str) -> Option<(String, Vec<String>)> {
+    if text.contains('\n') {
+        return None;
+    }
+    let start_pos = text.find("1. ").or_else(|| text.find("1) "))?;
+    // Ensure we see `2. ` or `2) ` after `1. ` and preceded by whitespace.
+    let second_marker = if text[start_pos..].starts_with("1. ") {
+        " 2. "
+    } else {
+        " 2) "
+    };
+    if !text[start_pos + 3..].contains(second_marker) {
+        return None;
+    }
+    let prefix = text[..start_pos].trim().to_string();
+    let mut remainder = text[start_pos..].trim();
+    let mut items = Vec::new();
+    let mut next_num = 2usize;
+    let delim = if remainder.starts_with("1. ") { ". " } else { ") " };
+
+    // Strip the leading `1. ` / `1) `.
+    remainder = &remainder[3..];
+    while let Some(pos) = remainder.find(&format!(" {next_num}{delim}")) {
+        let item = remainder[..pos].trim();
+        if !item.is_empty() {
+            items.push(item.to_string());
+        }
+        let marker_len = format!(" {next_num}{delim}").len();
+        remainder = &remainder[pos + marker_len..];
+        next_num += 1;
+    }
+    let last = remainder.trim();
+    if !last.is_empty() {
+        items.push(last.to_string());
+    }
+    if items.len() >= 2 {
+        Some((prefix, items))
+    } else {
+        None
+    }
+}
+
+/// Render user/agent prose into readable, HTML-escaped paragraphs, `<ol>`/`<ul>` lists,
+/// and inline code spans — preventing dense walls of text in Strategy, Problem, Diagnostic,
+/// and Edge Case cards.
+pub fn render_rich_prose(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n");
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::new();
+
+    if let Some((prefix, items)) = split_inline_numbered_steps(trimmed) {
+        if !prefix.is_empty() {
+            let _ = writeln!(out, "<p>{}</p>", render_inline_prose(&prefix));
+        }
+        out.push_str(r#"<ol class="prose-list">"#);
+        for item in items {
+            let _ = write!(out, "<li>{}</li>", render_inline_prose(&item));
+        }
+        out.push_str("</ol>");
+        return out;
+    }
+
+    for block in trimmed.split("\n\n") {
+        let lines: Vec<&str> = block
+            .lines()
+            .map(str::trim_end)
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+
+        let mut i = 0;
+        while i < lines.len() {
+            if strip_bullet_prefix(lines[i]).is_some() {
+                out.push_str(r#"<ul class="prose-list">"#);
+                while i < lines.len() {
+                    if let Some(item) = strip_bullet_prefix(lines[i]) {
+                        let _ = write!(out, "<li>{}</li>", render_inline_prose(item));
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                out.push_str("</ul>");
+            } else if strip_numbered_prefix(lines[i]).is_some() {
+                out.push_str(r#"<ol class="prose-list">"#);
+                while i < lines.len() {
+                    if let Some(item) = strip_numbered_prefix(lines[i]) {
+                        let _ = write!(out, "<li>{}</li>", render_inline_prose(item));
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                out.push_str("</ol>");
+            } else {
+                out.push_str("<p>");
+                let mut first = true;
+                while i < lines.len()
+                    && strip_bullet_prefix(lines[i]).is_none()
+                    && strip_numbered_prefix(lines[i]).is_none()
+                {
+                    if !first {
+                        out.push_str("<br>");
+                    }
+                    out.push_str(&render_inline_prose(lines[i].trim()));
+                    first = false;
+                    i += 1;
+                }
+                out.push_str("</p>");
+            }
+        }
+    }
+
+    out
+}
+
 fn risk_badge_class(risk: &str) -> &'static str {
     match risk.trim().to_ascii_uppercase().as_str() {
         "LOW" => "badge-ok",
@@ -553,15 +728,17 @@ pub fn render_html_with_extras(
     if !ctx.dossier.problem.summary.trim().is_empty() {
         let _ = writeln!(
             out,
-            "<p><strong>{}</strong></p>",
+            "<p class=\"problem-summary\"><strong>{}</strong></p>",
             escape_html(&ctx.dossier.problem.summary)
         );
     }
-    let _ = writeln!(
-        out,
-        "<p>{}</p>",
-        escape_html(&ctx.dossier.problem.description).replace('\n', "<br>")
-    );
+    if !ctx.dossier.problem.description.trim().is_empty() {
+        let _ = writeln!(
+            out,
+            r#"<div class="prose-body">{}</div>"#,
+            render_rich_prose(&ctx.dossier.problem.description)
+        );
+    }
     if !ctx.dossier.problem.acceptance_criteria.is_empty() {
         let _ = writeln!(out, "<h3>{}</h3><ul>", escape_html(s.acceptance_criteria));
         for ac in &ctx.dossier.problem.acceptance_criteria {
@@ -667,7 +844,7 @@ pub fn render_html_with_extras(
         let _ = writeln!(out, r#"<div id="step-{i}" class="flow-step">"#);
         let _ = writeln!(
             out,
-            r#"<div class="flow-step-head"><div><span class="badge badge-accent">{} {ord} · {}</span> <strong>{}</strong></div><code class="muted">{}</code></div>"#,
+            r#"<div class="flow-step-head"><div><span class="badge badge-accent">{} {ord} · {}</span> <strong>{}</strong></div><code class="ref-chip">{}</code></div>"#,
             escape_html(s.step_word),
             escape_html(&lang.category_label(&step.layer)),
             escape_html(&step.component),
@@ -718,18 +895,20 @@ pub fn render_html_with_extras(
         escape_html(s.ch_diagnostic),
         escape_html(s.ch_diagnostic_full)
     );
+    let _ = writeln!(out, r#"<div class="fix-plan-stack">"#);
     let _ = writeln!(
         out,
-        "<p><strong>{}</strong> {}</p>",
+        r#"<div class="prose-block"><div class="prose-label">{}</div><div class="prose-body">{}</div></div>"#,
         escape_html(s.root_cause),
-        escape_html(&ctx.dossier.diagnostic.root_cause).replace('\n', "<br>")
+        render_rich_prose(&ctx.dossier.diagnostic.root_cause)
     );
     let _ = writeln!(
         out,
-        "<p><strong>{}</strong> {}</p>",
+        r#"<div class="prose-block"><div class="prose-label">{}</div><div class="prose-body">{}</div></div>"#,
         escape_html(s.current_behavior_proof),
-        escape_html(&ctx.dossier.diagnostic.current_behavior_proof).replace('\n', "<br>")
+        render_rich_prose(&ctx.dossier.diagnostic.current_behavior_proof)
     );
+    let _ = writeln!(out, "</div>");
     for (i, ev) in ctx.dossier.diagnostic.evidence.iter().enumerate() {
         let _ = writeln!(
             out,
@@ -992,123 +1171,118 @@ pub fn render_html_with_extras(
         let (cls, lbl) = edge_status_badge(&ec.status, lang);
         let _ = writeln!(
             out,
-            r#"<div id="edge-{i}" class="edge-card" data-edge-card data-edge-status="{}">
+            r#"<article id="edge-{i}" class="edge-card" data-edge-card data-edge-status="{}">
   <div class="edge-card-head">
-    <strong>{} — {}</strong>
-    <span class="badge {cls}">{}</span>
+    <div class="edge-card-title-group">
+      <span class="badge badge-primary edge-id-badge">{}</span>
+      <h3 class="edge-card-title">{}</h3>
+    </div>
+    <div class="edge-card-badges">
+      <span class="badge badge-soft">{}</span>
+      <span class="badge {}">{}</span>
+      <span class="badge {cls}">{}</span>
+    </div>
   </div>
-  <div style="display:flex;gap:6px;flex-wrap:wrap;">
-    <span class="badge badge-soft">{}</span>
-    <span class="badge {}">{}</span>
-  </div>
-  <div style="font-size:0.88rem;"><strong>{}</strong> {}</div>
-  <div style="font-size:0.88rem;"><strong>{}</strong> {}</div>"#,
+  <div class="edge-details-grid">
+    <div class="edge-field">
+      <div class="field-label">{}</div>
+      <div class="prose-body">{}</div>
+    </div>
+    <div class="edge-field">
+      <div class="field-label">{}</div>
+      <div class="prose-body">{}</div>
+    </div>"#,
             escape_html(&ec.status),
             escape_html(&ec.id),
             escape_html(&ec.title),
-            escape_html(&lbl),
             escape_html(&lang.category_label(&ec.category)),
             risk_badge_class(&ec.severity),
             escape_html(&lang.risk_label(&ec.severity)),
+            escape_html(&lbl),
             escape_html(s.scenario),
-            escape_html(&ec.scenario),
+            render_rich_prose(&ec.scenario),
             escape_html(s.mitigation),
-            escape_html(&ec.mitigation)
+            render_rich_prose(&ec.mitigation)
         );
         if !ec.context.trim().is_empty() {
             let _ = writeln!(
                 out,
-                r#"<div style="font-size:0.86rem;"><strong>{}</strong> {}</div>"#,
+                r#"<div class="edge-field">
+      <div class="field-label">{}</div>
+      <div class="prose-body">{}</div>
+    </div>"#,
                 escape_html(s.edge_context),
-                escape_html(&ec.context).replace('\n', "<br>")
+                render_rich_prose(&ec.context)
+            );
+        }
+        if !ec.expected_behavior.trim().is_empty() {
+            let _ = writeln!(
+                out,
+                r#"<div class="edge-field">
+      <div class="field-label">{}</div>
+      <div class="prose-body">{}</div>
+    </div>"#,
+                escape_html(s.edge_expected),
+                render_rich_prose(&ec.expected_behavior)
             );
         }
         if !ec.example.trim().is_empty() {
             if ec.example.contains('\n') {
                 let _ = writeln!(
                     out,
-                    r#"<div style="font-size:0.84rem;"><strong>{}</strong><pre class="code-block" style="margin:6px 0 0;">{}</pre></div>"#,
+                    r#"<div class="edge-field edge-field-full">
+      <div class="field-label">{}</div>
+      <pre class="code-block" style="margin:0;">{}</pre>
+    </div>"#,
                     escape_html(s.edge_example),
                     escape_html(&ec.example)
                 );
             } else {
                 let _ = writeln!(
                     out,
-                    r#"<div style="font-size:0.86rem;"><strong>{}</strong> <code>{}</code></div>"#,
+                    r#"<div class="edge-field edge-field-full">
+      <div class="field-label">{}</div>
+      <div class="inline-code-box"><code>{}</code></div>
+    </div>"#,
                     escape_html(s.edge_example),
                     escape_html(&ec.example)
                 );
             }
         }
-        if !ec.expected_behavior.trim().is_empty() {
-            let _ = writeln!(
-                out,
-                r#"<div style="font-size:0.86rem;"><strong>{}</strong> {}</div>"#,
-                escape_html(s.edge_expected),
-                escape_html(&ec.expected_behavior)
-            );
-        }
         if !ec.references.is_empty() {
             let _ = write!(
                 out,
-                r#"<div style="font-size:0.82rem;"><strong>{}</strong> "#,
+                r#"<div class="edge-field edge-field-full">
+      <div class="field-label">{}</div>
+      <div class="ref-chip-list">"#,
                 escape_html(s.edge_refs)
             );
             for r in &ec.references {
-                let _ = write!(
-                    out,
-                    r#"<code class="badge badge-soft" style="text-transform:none;margin-right:4px;">{}</code>"#,
-                    escape_html(r)
-                );
+                let _ = write!(out, r#"<code class="ref-chip">{}</code>"#, escape_html(r));
             }
-            let _ = writeln!(out, "</div>");
+            let _ = writeln!(out, "</div></div>");
         }
+        let _ = writeln!(out, "</div>");
         if !ec.resolution_note.trim().is_empty() {
             let _ = writeln!(
                 out,
-                r#"<div style="font-size:0.84rem;" class="muted"><strong>{}</strong> {}</div>"#,
+                r#"<div class="edge-resolution"><strong>{}</strong> {}</div>"#,
                 escape_html(s.resolution),
-                escape_html(&ec.resolution_note)
+                render_inline_prose(&ec.resolution_note)
             );
         }
-        let _ = writeln!(out, "</div>");
+        let _ = writeln!(out, "</article>");
     }
-    if !memories.is_empty() {
-        let _ = writeln!(
-            out,
-            r#"<div id="tribal-memory" style="margin-top:16px;"><h3>Previously on This Table / Module (Tribal Memory)</h3>"#
-        );
-        for m in memories {
-            let matched = escape_html(&m.matched_on.join(", "));
-            let _ = writeln!(
-                out,
-                r#"<div class="evidence-item"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;"><strong>{} — {}</strong><span style="display:flex;gap:4px;flex-wrap:wrap;"><span class="badge badge-info">{}</span><span class="badge {}">{}</span></span></div>"#,
-                escape_html(&m.entry.run_id),
-                escape_html(&m.entry.title),
-                matched,
-                risk_badge_class(&m.entry.risk_level),
-                escape_html(&lang.risk_label(&m.entry.risk_level))
-            );
-            if !m.entry.root_cause.trim().is_empty() {
-                let _ = writeln!(
-                    out,
-                    r#"<div style="font-size:0.86rem;margin-top:4px;"><strong>Root cause:</strong> {}</div>"#,
-                    escape_html(&m.entry.root_cause)
-                );
-            }
-            for ec in m.entry.edge_cases.iter().take(3) {
-                let _ = writeln!(
-                    out,
-                    r#"<div class="muted" style="font-size:0.82rem;margin-top:2px;">• <code>{}</code> {}: {}</div>"#,
-                    escape_html(&ec.id),
-                    escape_html(&ec.title),
-                    escape_html(&ec.mitigation)
-                );
-            }
-            let _ = writeln!(out, "</div>");
-        }
-        let _ = writeln!(out, "</div>");
-    }
+    let empty_style = if ctx.dossier.edge_cases.is_empty() {
+        ""
+    } else {
+        " style=\"display:none;\""
+    };
+    let _ = writeln!(
+        out,
+        r#"<div id="edge-empty-state" class="edge-empty-state"{empty_style}>{}</div>"#,
+        escape_html("No edge cases match this filter.")
+    );
     let _ = writeln!(out, "</div></section>");
 
     // Chapter 6: Code Diffs
@@ -1120,31 +1294,35 @@ pub fn render_html_with_extras(
         ctx.diffs.total_additions,
         ctx.diffs.total_deletions
     );
-    let _ = writeln!(
-        out,
-        "<p><strong>{}</strong> {}</p>",
-        escape_html(s.strategy),
-        escape_html(&ctx.dossier.proposed_fix.strategy).replace('\n', "<br>")
-    );
+    let _ = writeln!(out, r#"<div class="fix-plan-stack">"#);
+    if !ctx.dossier.proposed_fix.strategy.trim().is_empty() {
+        let _ = writeln!(
+            out,
+            r#"<div class="prose-block"><div class="prose-label">{}</div><div class="prose-body">{}</div></div>"#,
+            escape_html(s.strategy),
+            render_rich_prose(&ctx.dossier.proposed_fix.strategy)
+        );
+    }
     if !ctx.dossier.proposed_fix.rollback_plan.trim().is_empty() {
         let _ = writeln!(
             out,
-            "<p><strong>{}</strong> {}</p>",
+            r#"<div class="prose-block"><div class="prose-label">{}</div><div class="prose-body">{}</div></div>"#,
             escape_html(s.rollback_plan),
-            escape_html(&ctx.dossier.proposed_fix.rollback_plan)
+            render_rich_prose(&ctx.dossier.proposed_fix.rollback_plan)
         );
     }
     if !ctx.dossier.proposed_fix.files_to_modify.is_empty() {
-        let _ = writeln!(out, "<p><strong>{}</strong> ", escape_html(s.planned_files));
+        let _ = write!(
+            out,
+            r#"<div class="prose-block"><div class="prose-label">{}</div><div class="ref-chip-list">"#,
+            escape_html(s.planned_files)
+        );
         for f in &ctx.dossier.proposed_fix.files_to_modify {
-            let _ = write!(
-                out,
-                r#"<code class="badge badge-soft" style="text-transform:none;margin-right:4px;">{}</code>"#,
-                escape_html(f)
-            );
+            let _ = write!(out, r#"<code class="ref-chip">{}</code>"#, escape_html(f));
         }
-        let _ = writeln!(out, "</p>");
+        let _ = writeln!(out, "</div></div>");
     }
+    let _ = writeln!(out, "</div>");
 
     if !ctx.diffs.files.is_empty() {
         let _ = writeln!(
@@ -1976,4 +2154,24 @@ fn render_workflow_svg(steps: &[WorkflowStep]) -> String {
 
     s.push_str("</svg>");
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rich_prose_renders_paragraphs_bullets_inline_numbered_steps_and_code() {
+        let inline = render_rich_prose("Plan: 1. Validate `order_id` first 2. Update row inside transaction 3. Emit <script>alert(1)</script>");
+        assert!(inline.contains("<p>Plan:</p>"));
+        assert!(inline.contains(r#"<ol class="prose-list">"#));
+        assert!(inline.contains(r#"<code class="inline-code">order_id</code>"#));
+        assert!(inline.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!inline.contains("<script>"));
+
+        let multi = render_rich_prose("Intro paragraph.\n\n- First item\n- Second item\n\nClosing note.");
+        assert!(multi.contains("<p>Intro paragraph.</p>"));
+        assert!(multi.contains(r#"<ul class="prose-list"><li>First item</li><li>Second item</li></ul>"#));
+        assert!(multi.contains("<p>Closing note.</p>"));
+    }
 }

@@ -2267,3 +2267,155 @@ INSERT INTO orders (id, status, total) VALUES (1, 'pending', 100.0);
             .contains("orders-prev")
     );
 }
+
+#[test]
+fn v091_html_report_stress_input_lengths_and_overflow_hardening() {
+    use jujilin::diff::DiffBundle;
+    use jujilin::i18n::{Lang, ThemeMode};
+    use jujilin::memory::{MemoryEdgeCase, MemoryEntry, MemoryMatch};
+    use jujilin::renderer::render_html_with_extras;
+    use jujilin::state::EdgeCase;
+
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let scope = Scope {
+        task_id: "stress-test-v091".to_string(),
+        title: "Extreme input lengths: overflow, edge cases, and multi-step strategy legibility".to_string(),
+        project_name: "legacy-erp".to_string(),
+        primary_repo: root.to_string_lossy().to_string(),
+        modules: vec!["billing".to_string()],
+        symbols: vec!["orders".to_string(), "sp_recalc_invoice_totals".to_string()],
+        external_projects: vec![],
+        created_at: "2027-01-02T00:00:00Z".to_string(),
+    };
+    let mut dossier = Dossier::starter(&scope);
+    dossier.problem.summary = "Prevent invoice rounding drift across legacy triggers and partial updates".to_string();
+    dossier.problem.description = "When updating a row in `dbo.orders`, two separate paths mutate `tax_total`.\n\n- Path A: Web form submits partial payload\n- Path B: Nightly sync worker calls `sp_recalc_invoice_totals`".to_string();
+    dossier.proposed_fix.strategy = "1. Validate `discount_rate` before opening transaction 2. Acquire row lock on `dbo.orders` inside `BEGIN TRAN` 3. Recalculate `tax_total` using exact decimal arithmetic and keep audit trigger firing once 4. Emit `invoice.updated` event after commit".to_string();
+    dossier.proposed_fix.rollback_plan = "Revert commit `83a0815` and re-run `sp_recalc_invoice_totals` dry-run against staging.".to_string();
+    dossier.proposed_fix.files_to_modify = vec![
+        "src/modules/billing/services/enterprise_invoice_recalculation_and_tax_adjustment_handler_v2.rs".to_string(),
+        "db/migrations/20270102_fix_trigger_trg_orders_after_update_tax_recalculation_rounding_edge_cases.sql".to_string(),
+    ];
+
+    let long_ref = "src/legacy/monolith/erp/modules/accounting/billing/invoices/handlers/UpdateInvoiceRowWithExtremelyLongUnbrokenPathSegmentNameForOverflowTesting.cs:1428";
+    dossier.edge_cases = vec![
+        EdgeCase {
+            id: "EC-01".to_string(),
+            title: "Tiny".to_string(),
+            category: "validation".to_string(),
+            severity: "LOW".to_string(),
+            scenario: "Null input.".to_string(),
+            mitigation: "Reject 400.".to_string(),
+            status: "verified".to_string(),
+            ..Default::default()
+        },
+        EdgeCase {
+            id: "EC-02".to_string(),
+            title: "Super-long edge case title verifying wrapping across desktop and mobile viewports when encountering legacy ERP database trigger cascades and multi-language German/Spanish terminology".to_string(),
+            category: "db".to_string(),
+            severity: "CRITICAL".to_string(),
+            scenario: "Al actualizar un pedido simultáneamente desde el formulario web y el trabajador de sincronización externo, el disparador `trg_orders_audit` sobrescribe `tax_total` con el valor predeterminado antiguo. Rechnungsbetragsrundungsdifferenz muss deterministisch vermieden werden.".to_string(),
+            mitigation: "Use `SELECT ... FOR UPDATE` row locking and idempotency key validation before running the update statement.\n\n- Check version stamp\n- Return `409 Conflict` on mismatch".to_string(),
+            context: "Occurs during month-end batch close when 500+ concurrent workers hit `dbo.orders`.".to_string(),
+            example: "POST /api/v2/orders/12345/partial-update\n{\"discount_rate\": 0.15, \"version\": 7, \"source\": \"external_sync_worker_with_very_long_identifier_name_that_should_scroll_inside_pre_block_without_expanding_card\"}".to_string(),
+            expected_behavior: "Only the first writer commits; the second receives `409 Conflict` without mutating `tax_total`.".to_string(),
+            references: vec![
+                long_ref.to_string(),
+                "sql/stored_procedures/sp_recalc_invoice_totals_and_apply_regional_tax_rules_v4_final_backup.sql:88".to_string(),
+                "services/tax-adapter/src/sync/OrderUpdatedEventConsumerWithRetryPolicy.ts:219".to_string(),
+                "docs/runbooks/month-end-closing-procedures-for-erp-billing-and-ledger-reconciliation.md#section-4-2".to_string(),
+            ],
+            status: "needs_human_check".to_string(),
+            resolution_note: "Pending staging dry-run confirmation with `jujilin db dry-run`.".to_string(),
+        },
+    ];
+
+    let memories = vec![MemoryMatch {
+        entry: MemoryEntry {
+            run_id: "inv-prev-42".to_string(),
+            title: "Prior rounding regression".to_string(),
+            approved_at: "2026-11-15T10:00:00Z".to_string(),
+            risk_level: "HIGH".to_string(),
+            modules: vec!["billing".to_string()],
+            symbols: vec!["orders".to_string()],
+            files: vec!["src/orders.rs".to_string()],
+            sql_tables: vec!["orders".to_string()],
+            problem_summary: "Rounding drift".to_string(),
+            root_cause: "Float math instead of decimal".to_string(),
+            edge_cases: vec![MemoryEdgeCase {
+                id: "EC-9".to_string(),
+                title: "Zero tax".to_string(),
+                mitigation: "Handle exempt region".to_string(),
+                status: "verified".to_string(),
+            }],
+            guidelines: vec![],
+        },
+        score: 9,
+        matched_on: vec!["symbol:orders".to_string()],
+    }];
+
+    let branding = resolve_branding(root, None, None, None).unwrap();
+    let html = render_html_with_extras(
+        &RenderContext {
+            scope: &scope,
+            dossier: &dossier,
+            blast: None,
+            live_db: None,
+            audit: None,
+            diffs: &DiffBundle::default(),
+            snapshots: &[],
+            branding: &branding,
+            stage: Stage::PreEdit,
+            dossier_sha: "deadbeef1234",
+            approval: None,
+            config_project_name: "legacy-erp",
+            guidelines: &[],
+            lang: Lang::En,
+            theme: ThemeMode::Auto,
+        },
+        None,
+        &memories,
+    );
+
+    // Tribal memory appears ONCE (in Chapter 1), NOT duplicated inside Chapter 5 Edge Cases.
+    assert_eq!(html.matches(r#"id="tribal-memory""#).count(), 1);
+    // Dedicated wrapping ref chips replace nowrap badges.
+    assert!(html.contains(r#"class="ref-chip""#));
+    assert!(html.contains(long_ref));
+    // Strategy renders inline numbered steps as a real <ol class="prose-list">.
+    assert!(html.contains(r#"<ol class="prose-list">"#));
+    assert!(html.contains(r#"class="fix-plan-stack""#));
+    assert!(html.contains(r#"id="edge-empty-state""#));
+
+    // Also verify empty edge cases renders cleanly with visible empty state.
+    let mut empty_dossier = dossier.clone();
+    empty_dossier.edge_cases.clear();
+    let empty_html = render_html_with_extras(
+        &RenderContext {
+            scope: &scope,
+            dossier: &empty_dossier,
+            blast: None,
+            live_db: None,
+            audit: None,
+            diffs: &DiffBundle::default(),
+            snapshots: &[],
+            branding: &branding,
+            stage: Stage::PreEdit,
+            dossier_sha: "deadbeef1234",
+            approval: None,
+            config_project_name: "legacy-erp",
+            guidelines: &[],
+            lang: Lang::En,
+            theme: ThemeMode::Auto,
+        },
+        None,
+        &[],
+    );
+    assert!(empty_html.contains(r#"<div id="edge-empty-state" class="edge-empty-state">"#));
+
+    // Write stress report to conversation scratch dir for visual inspection via impeccable shot.
+    if let Ok(scratch) = std::env::var("JUJILIN_WRITE_STRESS_HTML") {
+        fs::write(&scratch, &html).unwrap();
+    }
+}

@@ -229,7 +229,9 @@ mod tests {
         let restored = rewind_checkpoint(root, "r1", cp1.step).unwrap();
         assert_eq!(restored.step, 1);
         assert_eq!(
-            fs::read_to_string(root.join("order.rs")).unwrap(),
+            fs::read_to_string(root.join("order.rs"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "pub fn rate() -> u32 { 1 }\n"
         );
 

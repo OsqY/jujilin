@@ -292,10 +292,17 @@
         b.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
       });
       const status = btn.getAttribute('data-edge-filter');
+      let visibleCount = 0;
       document.querySelectorAll('[data-edge-card]').forEach((card) => {
         const cardStatus = card.getAttribute('data-edge-status');
-        card.style.display = status === 'all' || cardStatus === status ? '' : 'none';
+        const show = status === 'all' || cardStatus === status;
+        card.style.display = show ? '' : 'none';
+        if (show) visibleCount += 1;
       });
+      const emptyEl = document.getElementById('edge-empty-state');
+      if (emptyEl) {
+        emptyEl.style.display = visibleCount === 0 ? '' : 'none';
+      }
     });
   });
 

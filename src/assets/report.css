@@ -63,11 +63,41 @@ html, body {
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: var(--bg);
   color: var(--text);
-  line-height: 1.55;
+  line-height: 1.62;
+  scrollbar-color: var(--border) transparent;
+}
+
+::selection {
+  background: var(--primary-soft);
+  color: var(--text);
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+h3 {
+  margin: 22px 0 10px;
+  font-size: 0.98rem;
+  line-height: 1.35;
 }
 
 code, pre, .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+p code, li code, td code, .prose-body code, .inline-code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.inline-code {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 0.84em;
+  color: var(--text);
 }
 
 /* ---------- mdBook Shell ---------- */
@@ -254,9 +284,14 @@ code, pre, .mono {
   white-space: nowrap;
 }
 
+.toc-num {
+  font-variant-numeric: tabular-nums;
+}
+
 .toc-count {
   font-size: 0.7rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--surface-muted);
@@ -359,6 +394,7 @@ code, pre, .mono {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 240px;
   min-width: 0;
 }
 
@@ -380,13 +416,13 @@ code, pre, .mono {
 
 .book-content {
   flex: 1;
-  max-width: 980px;
+  max-width: 1060px;
   width: 100%;
   margin: 0 auto;
-  padding: 24px 28px 40px;
+  padding: 28px 32px 48px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
 }
 
 :root[data-view="book"] .chapter {
@@ -570,6 +606,7 @@ code, pre, .mono {
 .kpi-value {
   font-size: 1.32rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   margin-top: 3px;
   color: var(--text);
 }
@@ -584,8 +621,10 @@ section.card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 22px 24px;
+  padding: 26px 28px;
   box-shadow: var(--shadow);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 section.card > h2 {
@@ -677,8 +716,10 @@ section.card > h2 {
 .flow-step {
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   background: var(--bg);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .flow-step-head {
@@ -687,14 +728,19 @@ section.card > h2 {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .flow-step-meta {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px 14px;
   font-size: 0.88rem;
+}
+
+.flow-step-meta > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .code-block {
@@ -706,10 +752,12 @@ section.card > h2 {
   font-size: 0.82rem;
   line-height: 1.5;
   margin: 8px 0 0;
+  white-space: pre;
 }
 
 .code-wrap {
   position: relative;
+  min-width: 0;
 }
 
 .code-copy-btn {
@@ -779,9 +827,18 @@ table {
 
 th, td {
   text-align: left;
-  padding: 10px 10px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
+}
+
+.table-wrap td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.table-wrap td.mono {
+  max-width: 360px;
 }
 
 th {
@@ -792,27 +849,190 @@ th {
   background: var(--surface-muted);
 }
 
+/* ---------- Prose, Strategy & Reference Chips ---------- */
+
+.fix-plan-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.prose-block {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 15px 18px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.prose-label,
+.field-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.prose-body {
+  max-width: 74ch;
+  font-size: 0.92rem;
+  line-height: 1.65;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.prose-body p {
+  margin: 0 0 10px;
+}
+
+.prose-body p:last-child {
+  margin-bottom: 0;
+}
+
+.prose-list {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.prose-list:last-child {
+  margin-bottom: 0;
+}
+
+.ref-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-chip {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--accent-text);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.inline-code-box {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-size: 0.83rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* ---------- Edge Cases (Spacious Stack) ---------- */
+
 .edge-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
 .edge-card {
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px;
+  border-radius: 12px;
+  padding: 20px 22px;
   background: var(--bg);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .edge-card-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.edge-card-title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.edge-id-badge {
+  flex-shrink: 0;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.edge-card-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.edge-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.edge-details-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px 22px;
+}
+
+.edge-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.edge-field-full {
+  grid-column: 1 / -1;
+}
+
+.edge-resolution {
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.edge-empty-state {
+  padding: 24px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: 0.9rem;
 }
 
 .diff-file {
@@ -820,6 +1040,7 @@ th {
   border-radius: 10px;
   overflow: hidden;
   margin-bottom: 12px;
+  min-width: 0;
 }
 
 .diff-file-head {
@@ -869,6 +1090,7 @@ th {
 .diff-ln {
   width: 46px;
   text-align: right;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   user-select: none;
   opacity: 0.75;
@@ -935,9 +1157,11 @@ th {
 .evidence-item {
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   margin-top: 10px;
   background: var(--bg);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 footer.footer {
@@ -978,6 +1202,15 @@ footer.footer {
 
   .book-content {
     padding: 16px 14px 32px;
+    gap: 16px;
+  }
+
+  section.card {
+    padding: 18px 16px;
+  }
+
+  .edge-card {
+    padding: 16px;
   }
 
   .chapter-pager {
