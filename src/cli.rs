@@ -405,6 +405,9 @@ pub enum Commands {
         /// Project root directory (defaults to current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// TUI color palette preset (default, catppuccin, catppuccin-latte, tokyo-night, nord, dracula, gruvbox, rose-pine, kanagawa, solarized, one-dark)
+        #[arg(long)]
+        palette: Option<String>,
     },
 
     /// Upgrade workspace hooks/skills/config non-destructively and/or update the jujilin binary

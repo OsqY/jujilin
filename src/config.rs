@@ -32,6 +32,10 @@ pub struct JujilinConfig {
     #[serde(default)]
     pub updates: UpdatesConfig,
 
+    /// Optional TUI appearance settings (color palette).
+    #[serde(default)]
+    pub tui: TuiConfig,
+
     /// Optional diff-risk & blast-radius budget enforced in CI and surfaced in status/TUI.
     #[serde(default)]
     pub budget: DiffBudgetConfig,
@@ -263,6 +267,14 @@ impl Default for UpdatesConfig {
             check_interval_hours: 24,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TuiConfig {
+    /// Terminal UI color palette preset:
+    /// "default" | "catppuccin" | "catppuccin-latte" | "tokyo-night" | "nord" | "dracula" | "gruvbox" | "rose-pine" | "kanagawa" | "solarized" | "one-dark"
+    #[serde(default)]
+    pub palette: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

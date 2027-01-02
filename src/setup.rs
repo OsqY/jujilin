@@ -46,6 +46,10 @@ updates:
   auto_check: true
   check_interval_hours: 24
 
+# Optional TUI color palette (HTML reports stay untouched; switch live in TUI with P or :palette).
+# tui:
+#   palette: "catppuccin"  # default | catppuccin | catppuccin-latte | tokyo-night | nord | dracula | gruvbox | rose-pine | kanagawa | solarized | one-dark
+
 # Optional project-specific guidelines shown in HTML reports (Chapter 1 + sign-off checklist) and briefs.
 guidelines: []
 # - "Never change rounding precision without updating invoice snapshot tests"

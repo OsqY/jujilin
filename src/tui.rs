@@ -178,12 +178,244 @@ impl RunSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TuiPalette {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub bg: Color,
+    pub surface: Color,
+    pub fg: Color,
+    pub muted: Color,
+    pub primary: Color,
+    pub accent: Color,
+    pub ok: Color,
+    pub warn: Color,
+    pub bad: Color,
+    pub on_pill: Color,
+}
+
+pub const TUI_PALETTES: &[TuiPalette] = &[
+    TuiPalette {
+        id: "default",
+        label: "Default",
+        bg: Color::Reset,
+        surface: Color::DarkGray,
+        fg: Color::Reset,
+        muted: Color::DarkGray,
+        primary: Color::Cyan,
+        accent: Color::Magenta,
+        ok: Color::Green,
+        warn: Color::Yellow,
+        bad: Color::Red,
+        on_pill: Color::Black,
+    },
+    TuiPalette {
+        id: "catppuccin",
+        label: "Catppuccin Mocha",
+        bg: Color::Rgb(0x1e, 0x1e, 0x2e),
+        surface: Color::Rgb(0x31, 0x32, 0x44),
+        fg: Color::Rgb(0xcd, 0xd6, 0xf4),
+        muted: Color::Rgb(0x6c, 0x70, 0x86),
+        primary: Color::Rgb(0xcb, 0xa6, 0xf7),
+        accent: Color::Rgb(0xf5, 0xc2, 0xe7),
+        ok: Color::Rgb(0xa6, 0xe3, 0xa1),
+        warn: Color::Rgb(0xf9, 0xe2, 0xaf),
+        bad: Color::Rgb(0xf3, 0x8b, 0xa8),
+        on_pill: Color::Rgb(0x11, 0x11, 0x1b),
+    },
+    TuiPalette {
+        id: "catppuccin-latte",
+        label: "Catppuccin Latte",
+        bg: Color::Rgb(0xef, 0xf1, 0xf5),
+        surface: Color::Rgb(0xcc, 0xd0, 0xda),
+        fg: Color::Rgb(0x4c, 0x4f, 0x69),
+        muted: Color::Rgb(0x6c, 0x6f, 0x85),
+        primary: Color::Rgb(0x88, 0x39, 0xef),
+        accent: Color::Rgb(0x1e, 0x66, 0xf5),
+        ok: Color::Rgb(0x40, 0xa0, 0x2b),
+        warn: Color::Rgb(0xdf, 0x8e, 0x1d),
+        bad: Color::Rgb(0xd2, 0x0f, 0x39),
+        on_pill: Color::Rgb(0xef, 0xf1, 0xf5),
+    },
+    TuiPalette {
+        id: "tokyo-night",
+        label: "Tokyo Night",
+        bg: Color::Rgb(0x1a, 0x1b, 0x26),
+        surface: Color::Rgb(0x29, 0x2e, 0x42),
+        fg: Color::Rgb(0xc0, 0xca, 0xf5),
+        muted: Color::Rgb(0x56, 0x5f, 0x89),
+        primary: Color::Rgb(0x7a, 0xa2, 0xf7),
+        accent: Color::Rgb(0xbb, 0x9a, 0xf7),
+        ok: Color::Rgb(0x9e, 0xce, 0x6a),
+        warn: Color::Rgb(0xe0, 0xaf, 0x68),
+        bad: Color::Rgb(0xf7, 0x76, 0x8e),
+        on_pill: Color::Rgb(0x16, 0x16, 0x1e),
+    },
+    TuiPalette {
+        id: "nord",
+        label: "Nord",
+        bg: Color::Rgb(0x2e, 0x34, 0x40),
+        surface: Color::Rgb(0x43, 0x4c, 0x5e),
+        fg: Color::Rgb(0xec, 0xef, 0xf4),
+        muted: Color::Rgb(0x61, 0x6e, 0x88),
+        primary: Color::Rgb(0x88, 0xc0, 0xd0),
+        accent: Color::Rgb(0xb4, 0x8e, 0xad),
+        ok: Color::Rgb(0xa3, 0xbe, 0x8c),
+        warn: Color::Rgb(0xeb, 0xcb, 0x8b),
+        bad: Color::Rgb(0xbf, 0x61, 0x6a),
+        on_pill: Color::Rgb(0x2e, 0x34, 0x40),
+    },
+    TuiPalette {
+        id: "dracula",
+        label: "Dracula",
+        bg: Color::Rgb(0x28, 0x2a, 0x36),
+        surface: Color::Rgb(0x44, 0x47, 0x5a),
+        fg: Color::Rgb(0xf8, 0xf8, 0xf2),
+        muted: Color::Rgb(0x62, 0x72, 0xa4),
+        primary: Color::Rgb(0xbd, 0x93, 0xf9),
+        accent: Color::Rgb(0xff, 0x79, 0xc6),
+        ok: Color::Rgb(0x50, 0xfa, 0x7b),
+        warn: Color::Rgb(0xf1, 0xfa, 0x8c),
+        bad: Color::Rgb(0xff, 0x55, 0x55),
+        on_pill: Color::Rgb(0x21, 0x22, 0x2c),
+    },
+    TuiPalette {
+        id: "gruvbox",
+        label: "Gruvbox",
+        bg: Color::Rgb(0x28, 0x28, 0x28),
+        surface: Color::Rgb(0x3c, 0x38, 0x36),
+        fg: Color::Rgb(0xeb, 0xdb, 0xb2),
+        muted: Color::Rgb(0x92, 0x83, 0x74),
+        primary: Color::Rgb(0xfa, 0xbd, 0x2f),
+        accent: Color::Rgb(0xfe, 0x80, 0x19),
+        ok: Color::Rgb(0xb8, 0xbb, 0x26),
+        warn: Color::Rgb(0xd7, 0x99, 0x21),
+        bad: Color::Rgb(0xfb, 0x49, 0x34),
+        on_pill: Color::Rgb(0x1d, 0x20, 0x21),
+    },
+    TuiPalette {
+        id: "rose-pine",
+        label: "Rosé Pine",
+        bg: Color::Rgb(0x19, 0x17, 0x24),
+        surface: Color::Rgb(0x26, 0x23, 0x3a),
+        fg: Color::Rgb(0xe0, 0xde, 0xf4),
+        muted: Color::Rgb(0x6e, 0x6a, 0x86),
+        primary: Color::Rgb(0xc4, 0xa7, 0xe7),
+        accent: Color::Rgb(0xeb, 0xbc, 0xba),
+        ok: Color::Rgb(0x9c, 0xcf, 0xd8),
+        warn: Color::Rgb(0xf6, 0xc1, 0x77),
+        bad: Color::Rgb(0xeb, 0x6f, 0x92),
+        on_pill: Color::Rgb(0x19, 0x17, 0x24),
+    },
+    TuiPalette {
+        id: "kanagawa",
+        label: "Kanagawa",
+        bg: Color::Rgb(0x1f, 0x1f, 0x28),
+        surface: Color::Rgb(0x2a, 0x2a, 0x37),
+        fg: Color::Rgb(0xdc, 0xd7, 0xba),
+        muted: Color::Rgb(0x72, 0x71, 0x69),
+        primary: Color::Rgb(0x7e, 0x9c, 0xd8),
+        accent: Color::Rgb(0x95, 0x7f, 0xb8),
+        ok: Color::Rgb(0x98, 0xbb, 0x6c),
+        warn: Color::Rgb(0xe6, 0xc3, 0x84),
+        bad: Color::Rgb(0xe4, 0x68, 0x76),
+        on_pill: Color::Rgb(0x16, 0x16, 0x1d),
+    },
+    TuiPalette {
+        id: "solarized",
+        label: "Solarized Dark",
+        bg: Color::Rgb(0x00, 0x2b, 0x36),
+        surface: Color::Rgb(0x07, 0x36, 0x42),
+        fg: Color::Rgb(0xee, 0xe8, 0xd5),
+        muted: Color::Rgb(0x58, 0x6e, 0x75),
+        primary: Color::Rgb(0x26, 0x8b, 0xd2),
+        accent: Color::Rgb(0xd3, 0x36, 0x82),
+        ok: Color::Rgb(0x85, 0x99, 0x00),
+        warn: Color::Rgb(0xb5, 0x89, 0x00),
+        bad: Color::Rgb(0xdc, 0x32, 0x2f),
+        on_pill: Color::Rgb(0x00, 0x2b, 0x36),
+    },
+    TuiPalette {
+        id: "one-dark",
+        label: "One Dark",
+        bg: Color::Rgb(0x28, 0x2c, 0x34),
+        surface: Color::Rgb(0x3e, 0x44, 0x51),
+        fg: Color::Rgb(0xab, 0xb2, 0xbf),
+        muted: Color::Rgb(0x5c, 0x63, 0x70),
+        primary: Color::Rgb(0x61, 0xaf, 0xef),
+        accent: Color::Rgb(0xc6, 0x78, 0xdd),
+        ok: Color::Rgb(0x98, 0xc3, 0x79),
+        warn: Color::Rgb(0xe5, 0xc0, 0x7b),
+        bad: Color::Rgb(0xe0, 0x6c, 0x75),
+        on_pill: Color::Rgb(0x21, 0x25, 0x2b),
+    },
+];
+
+pub fn find_tui_palette(raw: &str) -> Option<&'static TuiPalette> {
+    let norm = raw.trim().to_ascii_lowercase().replace(['_', ' '], "-");
+    let canonical = match norm.as_str() {
+        "default" | "ansi" => "default",
+        "catppuccin" | "catpuccin" | "catppuccin-mocha" | "catpuccin-mocha" | "mocha" => {
+            "catppuccin"
+        }
+        "catppuccin-latte" | "catpuccin-latte" | "latte" => "catppuccin-latte",
+        "tokyo-night" | "tokyo" | "tokyonight" => "tokyo-night",
+        "nord" => "nord",
+        "dracula" => "dracula",
+        "gruvbox" | "gruvbox-dark" => "gruvbox",
+        "rose-pine" | "rosepine" | "rose-pine-moon" => "rose-pine",
+        "kanagawa" | "kanagawa-wave" => "kanagawa",
+        "solarized" | "solarized-dark" => "solarized",
+        "one-dark" | "onedark" => "one-dark",
+        _ => return None,
+    };
+    TUI_PALETTES.iter().find(|p| p.id == canonical)
+}
+
+pub fn valid_tui_palette_names() -> String {
+    TUI_PALETTES
+        .iter()
+        .map(|p| p.id)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn tui_palette_pref_path() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("JUJILIN_TUI_PALETTE_FILE")
+        && !explicit.trim().is_empty()
+    {
+        return Some(PathBuf::from(explicit));
+    }
+    if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("jujilin").join("tui-palette"))
+    } else {
+        std::env::var_os("HOME").map(|d| PathBuf::from(d).join(".jujilin").join("tui-palette"))
+    }
+}
+
+fn load_saved_tui_palette() -> Option<&'static TuiPalette> {
+    let path = tui_palette_pref_path()?;
+    let raw = fs::read_to_string(path).ok()?;
+    find_tui_palette(&raw)
+}
+
+fn save_tui_palette_pref(id: &str) {
+    if let Some(path) = tui_palette_pref_path() {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, format!("{id}\n"));
+    }
+}
+
 pub struct AppState {
     pub root: PathBuf,
     repo_root: PathBuf,
     worktrees: Vec<WorktreeEntry>,
     selected_worktree: usize,
     config: JujilinConfig,
+    palette: &'static TuiPalette,
     active_run: Option<String>,
     runs: Vec<RunSnapshot>,
     filtered_indices: Vec<usize>,
@@ -209,6 +441,7 @@ impl AppState {
             worktrees: Vec::new(),
             selected_worktree: 0,
             config: JujilinConfig::default(),
+            palette: &TUI_PALETTES[0],
             active_run: None,
             runs: Vec::new(),
             filtered_indices: Vec::new(),
@@ -220,13 +453,52 @@ impl AppState {
             pending_g: false,
             search_query: String::new(),
             cmd_input: String::new(),
-            status_msg: "Ready — press ? for Vim help, : for commands, q to quit".to_string(),
+            status_msg: "Ready — press ? for Vim help, P for palette, : for commands, q to quit".to_string(),
             workspace_status: WorkspaceSyncStatus::default(),
             available_release: None,
             should_quit: false,
         };
         app.reload()?;
+        if !app.config.tui.palette.trim().is_empty()
+            && let Some(p) = find_tui_palette(&app.config.tui.palette)
+        {
+            app.palette = p;
+        } else if let Some(p) = load_saved_tui_palette() {
+            app.palette = p;
+        }
         Ok(app)
+    }
+
+    pub fn palette(&self) -> &'static TuiPalette {
+        self.palette
+    }
+
+    pub fn set_palette(&mut self, name: &str, persist: bool) -> Result<&'static TuiPalette> {
+        let Some(p) = find_tui_palette(name) else {
+            anyhow::bail!(
+                "Unknown TUI palette '{name}'. Valid palettes: {}",
+                valid_tui_palette_names()
+            );
+        };
+        self.palette = p;
+        if persist {
+            save_tui_palette_pref(p.id);
+        }
+        self.status_msg = format!("Palette: {} ({})", p.label, p.id);
+        Ok(p)
+    }
+
+    pub fn cycle_palette(&mut self, persist: bool) {
+        let cur = TUI_PALETTES
+            .iter()
+            .position(|p| p.id == self.palette.id)
+            .unwrap_or(0);
+        let next = &TUI_PALETTES[(cur + 1) % TUI_PALETTES.len()];
+        self.palette = next;
+        if persist {
+            save_tui_palette_pref(next.id);
+        }
+        self.status_msg = format!("Palette: {} ({})", next.label, next.id);
     }
 
     pub fn reload(&mut self) -> Result<()> {
@@ -605,6 +877,7 @@ impl AppState {
             }
             KeyCode::Char('o') => self.action_open_html(None),
             KeyCode::Char('p') => self.action_open_portal(),
+            KeyCode::Char('P') => self.cycle_palette(true),
             KeyCode::Char('s') => self.action_scan(),
             KeyCode::Char('v') => self.action_verify(),
             KeyCode::Char('b') => self.action_blind_audit_brief(),
@@ -933,6 +1206,17 @@ impl AppState {
                 Ok(msg) => self.status_msg = msg,
                 Err(e) => self.status_msg = format!("Binary update failed: {e:#}"),
             },
+            "palette" | "theme" => {
+                if arg.trim().is_empty() {
+                    self.status_msg = format!(
+                        "Active: {} | Available: {}",
+                        self.palette.id,
+                        valid_tui_palette_names()
+                    );
+                } else if let Err(e) = self.set_palette(arg, true) {
+                    self.status_msg = format!("{e:#}");
+                }
+            }
             "checkpoint" => {
                 let Some(run_id) = self.active_run().map(str::to_string) else {
                     self.status_msg = "No active run for checkpoint.".to_string();
@@ -1465,7 +1749,14 @@ pub fn toggle_bool_yaml_key(root: &Path, key: &str) -> Result<bool> {
 }
 
 pub fn run_tui(root: &Path) -> Result<()> {
+    run_tui_with_palette(root, None)
+}
+
+pub fn run_tui_with_palette(root: &Path, cli_palette: Option<&str>) -> Result<()> {
     let mut app = AppState::new(root)?;
+    if let Some(pal) = cli_palette.map(str::trim).filter(|s| !s.is_empty()) {
+        app.set_palette(pal, false)?;
+    }
     let update_rx = updater::spawn_background_update_check(&app.config.updates);
     let mut guard = TerminalGuard::enter()?;
     let mut last_refresh = Instant::now();
@@ -1501,6 +1792,13 @@ pub fn run_tui(root: &Path) -> Result<()> {
 }
 
 fn draw_ui(f: &mut Frame, app: &AppState) {
+    let pal = app.palette;
+    if pal.bg != Color::Reset {
+        f.render_widget(
+            Block::default().style(Style::default().bg(pal.bg).fg(pal.fg)),
+            f.area(),
+        );
+    }
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -1515,7 +1813,7 @@ fn draw_ui(f: &mut Frame, app: &AppState) {
     draw_footer(f, app, chunks[2]);
 
     match app.mode {
-        InputMode::Help => draw_help_overlay(f),
+        InputMode::Help => draw_help_overlay(f, pal),
         InputMode::ConfirmApprove => draw_confirm_approve_overlay(f, app),
         InputMode::ConfirmUpdate => draw_confirm_update_overlay(f, app),
         _ => {}
@@ -1523,24 +1821,31 @@ fn draw_ui(f: &mut Frame, app: &AppState) {
 }
 
 fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
+    let pal = app.palette;
     let project = app.config.display_project_name(&app.root);
     let strict_style = if app.config.strict_gate {
-        Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(pal.on_pill)
+            .bg(pal.ok)
+            .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(pal.muted)
     };
     let lock_style = if app.config.enforce_planned_files {
-        Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(pal.on_pill)
+            .bg(pal.primary)
+            .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(pal.muted)
     };
 
     let mut spans = vec![
         Span::styled(
             format!(" jujilin v{} ", env!("CARGO_PKG_VERSION")),
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
         ),
-        Span::raw(format!("| {project} | ")),
+        Span::styled(format!("| {project} | "), Style::default().fg(pal.fg)),
         Span::styled(
             if app.config.strict_gate { " STRICT:ON " } else { "STRICT:off" },
             strict_style,
@@ -1553,16 +1858,32 @@ fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
     ];
 
     if let Some(run) = app.selected_run() {
-        let (badge, color) = run.gate_badge();
-        spans.push(Span::raw(format!(" | run: {} ", run.task_id)));
+        let (badge, _) = run.gate_badge();
+        let color = match badge {
+            "VERIFIED" => pal.ok,
+            "APPROVED" => pal.primary,
+            "READY" => pal.warn,
+            _ => pal.bad,
+        };
+        spans.push(Span::styled(format!(" | run: {} ", run.task_id), Style::default().fg(pal.fg)));
         spans.push(Span::styled(
             format!(" {badge} "),
-            Style::default().fg(Color::Black).bg(color).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(pal.on_pill)
+                .bg(color)
+                .add_modifier(Modifier::BOLD),
         ));
     } else {
         spans.push(Span::styled(
             " | no runs found ",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(pal.muted),
+        ));
+    }
+    if pal.id != "default" {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            format!(" {} ", pal.label),
+            Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
         ));
     }
     if app.worktrees.len() > 1 {
@@ -1576,8 +1897,8 @@ fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
         spans.push(Span::styled(
             format!(" wt:{branch} ({}/{}) ", pos + 1, app.worktrees.len()),
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
+                .fg(pal.on_pill)
+                .bg(pal.warn)
                 .add_modifier(Modifier::BOLD),
         ));
     }
@@ -1586,8 +1907,8 @@ fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
         spans.push(Span::styled(
             " UPDATE HOOKS ",
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
+                .fg(pal.on_pill)
+                .bg(pal.warn)
                 .add_modifier(Modifier::BOLD),
         ));
     }
@@ -1596,8 +1917,8 @@ fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
         spans.push(Span::styled(
             format!(" NEW {} ", rc.latest_version),
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Magenta)
+                .fg(pal.on_pill)
+                .bg(pal.accent)
                 .add_modifier(Modifier::BOLD),
         ));
     }
@@ -1605,7 +1926,8 @@ fn draw_header(f: &mut Frame, app: &AppState, area: Rect) {
     let header = Paragraph::new(Line::from(spans)).block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::DarkGray)),
+            .style(Style::default().bg(pal.bg).fg(pal.fg))
+            .border_style(Style::default().fg(pal.muted)),
     );
     f.render_widget(header, area);
 }
@@ -1621,10 +1943,11 @@ fn draw_body(f: &mut Frame, app: &AppState, area: Rect) {
 }
 
 fn draw_runs_list(f: &mut Frame, app: &AppState, area: Rect) {
+    let pal = app.palette;
     let border_color = if app.focus == Pane::Runs {
-        Color::Cyan
+        pal.primary
     } else {
-        Color::DarkGray
+        pal.muted
     };
     let title = if app.search_query.is_empty() {
         format!(" Runs ({}) ", app.filtered_indices.len())
@@ -1648,14 +1971,14 @@ fn draw_runs_list(f: &mut Frame, app: &AppState, area: Rect) {
                 " "
             };
             let risk_color = match r.dossier.risk_level.as_str() {
-                "CRITICAL" | "HIGH" => Color::Red,
-                "MEDIUM" => Color::Yellow,
-                _ => Color::Green,
+                "CRITICAL" | "HIGH" => pal.bad,
+                "MEDIUM" => pal.warn,
+                _ => pal.ok,
             };
             let icon_color = match r.approval_state {
-                ApprovalState::Approved => Color::Green,
-                ApprovalState::Stale => Color::Yellow,
-                ApprovalState::Pending => Color::DarkGray,
+                ApprovalState::Approved => pal.ok,
+                ApprovalState::Stale => pal.warn,
+                ApprovalState::Pending => pal.muted,
             };
             let line = Line::from(vec![
                 Span::styled(
@@ -1664,7 +1987,7 @@ fn draw_runs_list(f: &mut Frame, app: &AppState, area: Rect) {
                 ),
                 Span::styled(
                     r.task_id.clone(),
-                    Style::default().add_modifier(Modifier::BOLD),
+                    Style::default().fg(pal.fg).add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(" "),
                 Span::styled(
@@ -1681,12 +2004,13 @@ fn draw_runs_list(f: &mut Frame, app: &AppState, area: Rect) {
             Block::default()
                 .title(title)
                 .borders(Borders::ALL)
+                .style(Style::default().bg(pal.bg).fg(pal.fg))
                 .border_style(Style::default().fg(border_color)),
         )
         .highlight_style(
             Style::default()
-                .bg(Color::DarkGray)
-                .fg(Color::White)
+                .bg(pal.surface)
+                .fg(pal.fg)
                 .add_modifier(Modifier::BOLD),
         )
         .highlight_symbol("▸ ");
@@ -1699,10 +2023,11 @@ fn draw_runs_list(f: &mut Frame, app: &AppState, area: Rect) {
 }
 
 fn draw_detail_pane(f: &mut Frame, app: &AppState, area: Rect) {
+    let pal = app.palette;
     let border_color = if app.focus == Pane::Detail {
-        Color::Cyan
+        pal.primary
     } else {
-        Color::DarkGray
+        pal.muted
     };
     let inner_chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -1718,12 +2043,13 @@ fn draw_detail_pane(f: &mut Frame, app: &AppState, area: Rect) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
+                .style(Style::default().bg(pal.bg).fg(pal.fg))
                 .border_style(Style::default().fg(border_color))
                 .title(" Detail "),
         )
         .highlight_style(
             Style::default()
-                .fg(Color::Cyan)
+                .fg(pal.primary)
                 .add_modifier(Modifier::BOLD),
         )
         .divider(" | ");
@@ -1733,7 +2059,7 @@ fn draw_detail_pane(f: &mut Frame, app: &AppState, area: Rect) {
         build_worktrees_lines(app)
     } else {
         match app.selected_run() {
-            Some(run) => build_detail_lines(run, app.tab),
+            Some(run) => build_detail_lines(run, app.tab, pal),
             None => vec![
                 Line::from("No run selected."),
                 Line::from(""),
@@ -1746,6 +2072,7 @@ fn draw_detail_pane(f: &mut Frame, app: &AppState, area: Rect) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
+                .style(Style::default().bg(pal.bg).fg(pal.fg))
                 .border_style(Style::default().fg(border_color)),
         )
         .wrap(Wrap { trim: false })
@@ -1753,7 +2080,7 @@ fn draw_detail_pane(f: &mut Frame, app: &AppState, area: Rect) {
     f.render_widget(body, inner_chunks[1]);
 }
 
-fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
+fn build_detail_lines(run: &RunSnapshot, tab: DetailTab, pal: &TuiPalette) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let short_sha = &run.hash[..run.hash.len().min(12)];
 
@@ -1780,14 +2107,14 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 "Problem",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             lines.push(Line::from(run.dossier.problem.description.clone()));
             if !run.dossier.problem.acceptance_criteria.is_empty() {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
                     "Acceptance Criteria",
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
                 )));
                 for ac in &run.dossier.problem.acceptance_criteria {
                     lines.push(Line::from(format!("  • {ac}")));
@@ -1797,7 +2124,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
             lines.push(Line::from(Span::styled(
                 format!("Pre-edit Validation ({} error(s))", run.pre_errors.len()),
                 Style::default()
-                    .fg(if run.pre_errors.is_empty() { Color::Green } else { Color::Red })
+                    .fg(if run.pre_errors.is_empty() { pal.ok } else { pal.bad })
                     .add_modifier(Modifier::BOLD),
             )));
             for err in &run.pre_errors {
@@ -1807,7 +2134,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
                     "Root Cause",
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
                 )));
                 lines.push(Line::from(run.dossier.diagnostic.root_cause.clone()));
             }
@@ -1818,7 +2145,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                         "Diff-Risk Score: {} ({})",
                         rr.score, rr.recommended_risk
                     ),
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
                 )));
                 for h in &rr.hotspots {
                     lines.push(Line::from(format!(
@@ -1829,7 +2156,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                 for v in &rr.budget_violations {
                     lines.push(Line::from(Span::styled(
                         format!("  ✗ budget: {v}"),
-                        Style::default().fg(Color::Red),
+                        Style::default().fg(pal.bad),
                     )));
                 }
             }
@@ -1837,7 +2164,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(
                     format!("Project Guidelines ({})", run.guidelines.len()),
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
                 )));
                 for g in &run.guidelines {
                     lines.push(Line::from(format!("  • [{}] {}", g.scope_label, g.title)));
@@ -1857,7 +2184,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                     lines.push(Line::from(vec![
                         Span::styled(
                             format!("{}. [{}] ", step.order, step.layer),
-                            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                            Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
                         ),
                         Span::raw(format!("{} ({})", step.component, step.location)),
                     ]));
@@ -1876,7 +2203,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
         DetailTab::Impacts => {
             lines.push(Line::from(Span::styled(
                 format!("External Repo Impacts ({})", run.dossier.external_impacts.len()),
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             if run.dossier.external_impacts.is_empty() {
                 lines.push(Line::from("  None declared."));
@@ -1894,7 +2221,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 "Blast-Radius Scan",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             if let Some(b) = &run.blast {
                 lines.push(Line::from(format!(
@@ -1913,7 +2240,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 "Live DB Objects",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             if let Some(db) = &run.live_db {
                 lines.push(Line::from(format!(
@@ -1935,7 +2262,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
         DetailTab::EdgeCases => {
             lines.push(Line::from(Span::styled(
                 format!("Edge Cases ({})", run.dossier.edge_cases.len()),
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             lines.push(Line::from(""));
             for ec in &run.dossier.edge_cases {
@@ -1945,7 +2272,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                 lines.push(Line::from(vec![
                     Span::styled(
                         format!("{} [{}] ({}) ", ec.id, lang.risk_label(&ec.severity), status_human),
-                        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                        Style::default().fg(pal.warn).add_modifier(Modifier::BOLD),
                     ),
                     Span::raw(ec.title.clone()),
                 ]));
@@ -1973,7 +2300,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
         DetailTab::DiffVerify => {
             lines.push(Line::from(Span::styled(
                 "Proposed Fix Files",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             if run.dossier.proposed_fix.files_to_modify.is_empty() {
                 lines.push(Line::from("  None listed."));
@@ -1985,7 +2312,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 "Verification Results",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             if let Some(v) = &run.verification {
                 lines.push(Line::from(format!(
@@ -2006,7 +2333,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 format!("Snapshots ({})", run.snapshots.len()),
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             for sn in &run.snapshots {
                 lines.push(Line::from(format!(
@@ -2026,12 +2353,12 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                         run.diffs.total_additions,
                         run.diffs.total_deletions
                     ),
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
                 )));
                 for fd in &run.diffs.files {
                     lines.push(Line::from(Span::styled(
                         format!("  [{}] {} (+{}/-{})", fd.repo, fd.path, fd.additions, fd.deletions),
-                        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                        Style::default().fg(pal.warn).add_modifier(Modifier::BOLD),
                     )));
                     let mut shown = 0usize;
                     for hunk in &fd.hunks {
@@ -2041,7 +2368,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                         }
                         lines.push(Line::from(Span::styled(
                             format!("    {}", hunk.header),
-                            Style::default().fg(Color::Cyan),
+                            Style::default().fg(pal.primary),
                         )));
                         shown += 1;
                         for dl in &hunk.lines {
@@ -2049,9 +2376,9 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
                                 break;
                             }
                             let (prefix, style) = match dl.kind {
-                                LineKind::Add => ("+", Style::default().fg(Color::Green)),
-                                LineKind::Del => ("-", Style::default().fg(Color::Red)),
-                                LineKind::Context => (" ", Style::default().fg(Color::Gray)),
+                                LineKind::Add => ("+", Style::default().fg(pal.ok)),
+                                LineKind::Del => ("-", Style::default().fg(pal.bad)),
+                                LineKind::Context => (" ", Style::default().fg(pal.fg)),
                             };
                             lines.push(Line::from(Span::styled(
                                 format!("    {prefix}{}", dl.text),
@@ -2067,7 +2394,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
         DetailTab::Audit => {
             lines.push(Line::from(Span::styled(
                 "Independent Audit",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
             )));
             if let Some(a) = &run.audit {
                 lines.push(Line::from(format!(
@@ -2096,6 +2423,7 @@ fn build_detail_lines(run: &RunSnapshot, tab: DetailTab) -> Vec<Line<'static>> {
 }
 
 fn draw_footer(f: &mut Frame, app: &AppState, area: Rect) {
+    let pal = app.palette;
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Length(1)])
@@ -2103,27 +2431,27 @@ fn draw_footer(f: &mut Frame, app: &AppState, area: Rect) {
 
     let status_line = Paragraph::new(Line::from(Span::styled(
         format!(" {}", app.status_msg),
-        Style::default().fg(Color::Gray),
+        Style::default().fg(pal.fg).bg(pal.bg),
     )));
     f.render_widget(status_line, rows[0]);
 
     let (pill_text, pill_bg, tail) = match app.mode {
         InputMode::Normal => (
             " NORMAL ",
-            Color::Cyan,
-            " j/k:move  h/l:tab  1-7:jump  w:wt  [/]:switch-wt  /:filter  ::cmd  a:approve  u:update  ?:help  q:quit",
+            pal.primary,
+            " j/k:move  h/l:tab  1-7:jump  w:wt  P:palette  /:filter  ::cmd  a:approve  u:update  ?:help  q:quit",
         ),
-        InputMode::Search => (" SEARCH /", Color::Yellow, ""),
-        InputMode::Command => (" COMMAND :", Color::Magenta, ""),
-        InputMode::Help => (" HELP ", Color::Green, " Press ? or Esc to close"),
+        InputMode::Search => (" SEARCH /", pal.warn, ""),
+        InputMode::Command => (" COMMAND :", pal.accent, ""),
+        InputMode::Help => (" HELP ", pal.ok, " Press ? or Esc to close"),
         InputMode::ConfirmApprove => (
             " APPROVE? ",
-            Color::Red,
+            pal.bad,
             " Press y/Enter to approve, n/Esc to cancel",
         ),
         InputMode::ConfirmUpdate => (
             " UPDATE? ",
-            Color::Yellow,
+            pal.warn,
             " Press y/Enter to upgrade hooks/skills/config, n/Esc to cancel",
         ),
     };
@@ -2131,24 +2459,27 @@ fn draw_footer(f: &mut Frame, app: &AppState, area: Rect) {
     let mut spans = vec![Span::styled(
         pill_text,
         Style::default()
-            .fg(Color::Black)
+            .fg(pal.on_pill)
             .bg(pill_bg)
             .add_modifier(Modifier::BOLD),
     )];
 
     match app.mode {
         InputMode::Search => {
-            spans.push(Span::raw(format!(" {}", app.search_query)));
+            spans.push(Span::styled(format!(" {}", app.search_query), Style::default().fg(pal.fg)));
         }
         InputMode::Command => {
-            spans.push(Span::raw(format!(" {}", app.cmd_input)));
+            spans.push(Span::styled(format!(" {}", app.cmd_input), Style::default().fg(pal.fg)));
         }
         _ => {
-            spans.push(Span::styled(tail, Style::default().fg(Color::DarkGray)));
+            spans.push(Span::styled(tail, Style::default().fg(pal.muted)));
         }
     }
 
-    f.render_widget(Paragraph::new(Line::from(spans)), rows[1]);
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(pal.bg)),
+        rows[1],
+    );
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
@@ -2171,14 +2502,15 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 }
 
 fn build_worktrees_lines(app: &AppState) -> Vec<Line<'static>> {
+    let pal = app.palette;
     let mut lines = Vec::new();
     lines.push(Line::from(Span::styled(
         format!("Git Worktrees ({})", app.worktrees.len()),
-        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(Span::styled(
         "Enter:switch  [/]:cycle  t:WT tab  T:WT split  :wt-create <task>  :wt-clean <t> [--force]",
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(pal.muted),
     )));
     lines.push(Line::from(""));
 
@@ -2196,7 +2528,7 @@ fn build_worktrees_lines(app: &AppState) -> Vec<Line<'static>> {
         };
         let role = if wt.is_main { "[MAIN]" } else { "[WT]  " };
         let dirty_lbl = if wt.is_dirty { "*dirty" } else { "clean " };
-        let dirty_color = if wt.is_dirty { Color::Yellow } else { Color::Green };
+        let dirty_color = if wt.is_dirty { pal.warn } else { pal.ok };
         let active_run = wt
             .active_run
             .as_deref()
@@ -2207,14 +2539,14 @@ fn build_worktrees_lines(app: &AppState) -> Vec<Line<'static>> {
             Span::styled(
                 format!("{cursor}{active} {idx}: {role} "),
                 Style::default().fg(if idx == app.selected_worktree {
-                    Color::Cyan
+                    pal.primary
                 } else {
-                    Color::Gray
+                    pal.fg
                 }),
             ),
             Span::styled(
                 wt.branch.clone(),
-                Style::default().add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.fg).add_modifier(Modifier::BOLD),
             ),
             Span::raw(format!(" ({}) ", wt.head)),
             Span::styled(dirty_lbl, Style::default().fg(dirty_color)),
@@ -2222,19 +2554,19 @@ fn build_worktrees_lines(app: &AppState) -> Vec<Line<'static>> {
         ]));
         lines.push(Line::from(Span::styled(
             format!("      {}", wt.path.display()),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(pal.muted),
         )));
     }
     lines
 }
 
-fn draw_help_overlay(f: &mut Frame) {
-    let area = centered_rect(70, 72, f.area());
+fn draw_help_overlay(f: &mut Frame, pal: &TuiPalette) {
+    let area = centered_rect(70, 74, f.area());
     f.render_widget(Clear, area);
     let lines = vec![
         Line::from(Span::styled(
             "jujilin TUI — Vim Keybindings & Commands",
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default().fg(pal.primary).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from("  j/k, Up/Down       Move selection / scroll detail"),
@@ -2242,12 +2574,12 @@ fn draw_help_overlay(f: &mut Frame) {
         Line::from("  gg / G             Jump to top / bottom"),
         Line::from("  h/l, Left/Right    Switch pane / previous or next tab"),
         Line::from("  Tab / Shift+Tab    Toggle focus / previous tab"),
-        Line::from("  1..6               Jump directly to detail tab"),
+        Line::from("  1..7               Jump directly to detail tab"),
         Line::from("  Enter              Set active run (Runs) / open HTML (Detail)"),
         Line::from("  /                  Live filter runs"),
         Line::from("  :                  Enter ex-command mode"),
         Line::from("  a                  Approve selected run (with confirmation)"),
-        Line::from("  o / p              Open HTML book / open archive portal"),
+        Line::from("  o / p / P          Open HTML book / portal / cycle TUI palette"),
         Line::from("  s / v / b          Scan blast radius / verify / blind audit brief"),
         Line::from("  e (Edge Cases tab) Cycle edge-case status (invalidates hash)"),
         Line::from("  w / [ / ]          Worktrees tab / switch prev or next worktree"),
@@ -2256,7 +2588,7 @@ fn draw_help_overlay(f: &mut Frame) {
         Line::from(""),
         Line::from("  Ex-commands: :q :use [id] :approve [note] :render [pre|final]"),
         Line::from("               :open [pre|final|portal] :scan :verify :audit"),
-        Line::from("               :ec-status <id> <status> [note]"),
+        Line::from("               :palette [name] :ec-status <id> <status> [note]"),
         Line::from("               :wt-create <task> [branch] [base] :wt-use <t>"),
         Line::from("               :wt-tab [t] :wt-split [t] :wt-clean <t> [--force]"),
         Line::from("               :update :update-hooks :check-update :update-binary"),
@@ -2268,13 +2600,15 @@ fn draw_help_overlay(f: &mut Frame) {
             Block::default()
                 .title(" Help (? / Esc to close) ")
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Green)),
+                .style(Style::default().bg(pal.bg).fg(pal.fg))
+                .border_style(Style::default().fg(pal.ok)),
         )
         .wrap(Wrap { trim: false });
     f.render_widget(popup, area);
 }
 
 fn draw_confirm_approve_overlay(f: &mut Frame, app: &AppState) {
+    let pal = app.palette;
     let area = centered_rect(54, 24, f.area());
     f.render_widget(Clear, area);
     let (id, sha) = app
@@ -2292,13 +2626,15 @@ fn draw_confirm_approve_overlay(f: &mut Frame, app: &AppState) {
             Block::default()
                 .title(" Confirm Human Approval ")
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Red)),
+                .style(Style::default().bg(pal.bg).fg(pal.fg))
+                .border_style(Style::default().fg(pal.bad)),
         )
         .wrap(Wrap { trim: false });
     f.render_widget(popup, area);
 }
 
 fn draw_confirm_update_overlay(f: &mut Frame, app: &AppState) {
+    let pal = app.palette;
     let area = centered_rect(68, 42, f.area());
     f.render_widget(Clear, area);
     let mut lines = vec![
@@ -2323,8 +2659,50 @@ fn draw_confirm_update_overlay(f: &mut Frame, app: &AppState) {
             Block::default()
                 .title(" Upgrade Workspace Hooks ")
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Yellow)),
+                .style(Style::default().bg(pal.bg).fg(pal.fg))
+                .border_style(Style::default().fg(pal.warn)),
         )
         .wrap(Wrap { trim: false });
     f.render_widget(popup, area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tui_palettes_resolve_aliases_cycle_and_apply_via_ex_command() {
+        assert_eq!(find_tui_palette("catpuccin").unwrap().id, "catppuccin");
+        assert_eq!(find_tui_palette("mocha").unwrap().id, "catppuccin");
+        assert_eq!(find_tui_palette("latte").unwrap().id, "catppuccin-latte");
+        assert_eq!(find_tui_palette("tokyo").unwrap().id, "tokyo-night");
+        assert_eq!(find_tui_palette("RosePine").unwrap().id, "rose-pine");
+        assert_eq!(find_tui_palette("onedark").unwrap().id, "one-dark");
+        assert!(find_tui_palette("unknown-theme").is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join(CONFIG_FILENAME),
+            "project:\n  name: erp\ntui:\n  palette: \"catppuccin\"\n",
+        )
+        .unwrap();
+
+        let mut app = AppState::new(root).unwrap();
+        assert_eq!(app.palette().id, "catppuccin");
+
+        // Switch via :palette command (without persisting to real HOME).
+        app.set_palette("tokyo", false).unwrap();
+        assert_eq!(app.palette().id, "tokyo-night");
+
+        // Cycling advances cleanly through TUI_PALETTES.
+        let before = app.palette().id;
+        app.cycle_palette(false);
+        assert_ne!(app.palette().id, before);
+
+        // Invalid palette returns error listing valid names.
+        let err = app.set_palette("bogus", false).unwrap_err();
+        assert!(err.to_string().contains("catppuccin"));
+        assert!(err.to_string().contains("tokyo-night"));
+    }
 }

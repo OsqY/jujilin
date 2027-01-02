@@ -1809,9 +1809,9 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
 
-        Commands::Tui { dir } => {
+        Commands::Tui { dir, palette } => {
             let root = resolve_dir(dir)?;
-            tui::run_tui(&root)
+            tui::run_tui_with_palette(&root, palette.as_deref())
         }
 
         Commands::Update {
